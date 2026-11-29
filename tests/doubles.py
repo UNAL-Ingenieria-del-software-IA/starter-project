@@ -8,11 +8,21 @@ baterías de conformidad la comparan con `SQLiteIncidentRepository`.
 
 from __future__ import annotations
 
+import math
+import re
 import threading
+import zlib
 from dataclasses import replace
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from src.application.ports import IncidentIdConflictError
+from src.application.ports import (
+    IncidentIdConflictError,
+    SemanticSearchUnavailableError,
+    SimilarIncidentMatch,
+    semantic_text,
+    sort_matches,
+    validate_search_arguments,
+)
 from src.domain.models import ACTIVE_STATUSES, Incident
 from src.domain.sla_calculator import get_sla_rule_for_severity
 from src.domain.working_time_calculator import to_bogota
@@ -116,3 +126,97 @@ class SequenceIdGenerator:
             if not self._ids:
                 raise RuntimeError("SequenceIdGenerator agotado")
             return self._ids.pop(0)
+
+
+# -- Búsqueda semántica (spec 006) ------------------------------------------------------
+
+
+class FakeEmbeddings:
+    """Proveedor de embeddings determinista y sin red (spec 006, «Escenarios»).
+
+    Bolsa de palabras: cada palabra en minúsculas suma 1 en una dimensión elegida por un
+    hash estable (`crc32`). Textos con las mismas palabras dan el mismo vector y textos que
+    comparten la mayoría quedan cerca en coseno. `dimensions` permite simular un proveedor
+    mal configurado (FR-016).
+    """
+
+    def __init__(self, dimensions: int = 768) -> None:
+        self.dimensions = dimensions
+        self.calls = 0
+
+    def _vector(self, text: str) -> List[float]:
+        vector = [0.0] * self.dimensions
+        for word in re.findall(r"\w+", text.lower()):
+            vector[zlib.crc32(word.encode("utf-8")) % self.dimensions] += 1.0
+        if not any(vector):
+            vector[0] = 1.0
+        return vector
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        self.calls += 1
+        return [self._vector(text) for text in texts]
+
+    def embed_query(self, text: str) -> List[float]:
+        self.calls += 1
+        return self._vector(text)
+
+
+class InMemorySemanticSearch:
+    """Doble de `IncidentSemanticSearchPort` con la semántica de spec 006 FR-002–FR-005."""
+
+    def __init__(self, embeddings: Optional[FakeEmbeddings] = None) -> None:
+        self._embeddings = embeddings or FakeEmbeddings()
+        self._rows: Dict[str, Tuple[str, str, str, str, List[float]]] = {}
+        self._lock = threading.Lock()
+
+    def index_incident(self, incident_id: str, title: str, raw_text: str, component: str, status: str) -> None:
+        if not title.strip() and not raw_text.strip():
+            raise ValueError("No se puede indexar un incidente sin título ni texto.")
+        vector = self._embeddings.embed_documents([semantic_text(title, raw_text)])[0]
+        with self._lock:
+            self._rows[incident_id] = (title, raw_text, component, status, vector)
+
+    def search_similar(
+        self,
+        query_text: str,
+        limit: int = 5,
+        only_open: bool = True,
+        exclude_incident_id: Optional[str] = None,
+        min_similarity: float = 0.45,
+    ) -> List[SimilarIncidentMatch]:
+        validate_search_arguments(query_text, limit, min_similarity)
+        query = self._embeddings.embed_query(query_text)
+        with self._lock:
+            rows = list(self._rows.items())
+        matches = []
+        for incident_id, (title, _raw, component, status, vector) in rows:
+            if incident_id == exclude_incident_id or (only_open and status not in ACTIVE_STATUSES):
+                continue
+            score = _cosine(query, vector)
+            # Como en SQL: el umbral se compara con la similitud sin redondear.
+            if score >= min_similarity:
+                matches.append(SimilarIncidentMatch(incident_id, title, component, status, round(score, 4)))
+        return sort_matches(matches)[:limit]
+
+
+class FailingSemanticSearch:
+    """Doble que no responde al indexar (`fail_on="index"`) o al buscar (`"search"`)."""
+
+    def __init__(self, fail_on: str = "index", message: str = "fallo con texto secreto del incidente") -> None:
+        self._fail_on = fail_on
+        self._message = message
+
+    def index_incident(self, incident_id: str, title: str, raw_text: str, component: str, status: str) -> None:
+        if self._fail_on == "index":
+            raise SemanticSearchUnavailableError(self._message)
+
+    def search_similar(self, query_text: str, limit: int = 5, only_open: bool = True,
+                       exclude_incident_id: Optional[str] = None,
+                       min_similarity: float = 0.45) -> List[SimilarIncidentMatch]:
+        raise SemanticSearchUnavailableError(self._message)
+
+
+def _cosine(left: List[float], right: List[float]) -> float:
+    dot = sum(a * b for a, b in zip(left, right))
+    norm = math.sqrt(sum(a * a for a in left)) * math.sqrt(sum(b * b for b in right))
+    return dot / norm if norm else 0.0

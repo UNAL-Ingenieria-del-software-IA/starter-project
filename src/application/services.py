@@ -20,9 +20,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, get_args
 
 from src.application.ports import (
     ClockPort,
+    DuplicateDetectorPort,
     IncidentIdConflictError,
     IncidentIdGeneratorPort,
     IncidentRepositoryPort,
+    SemanticSearchState,
+    SimilarIncidentMatch,
 )
 from src.domain.models import (
     ACTIVE_STATUSES,
@@ -122,11 +125,17 @@ class CreateIncidentInput:
 
 @dataclass(frozen=True)
 class IncidentCreation:
-    """Resultado de `create_incident`: el incidente guardado, su triaje y el aviso de duplicado."""
+    """Resultado de `create_incident`: el incidente guardado, su triaje y los avisos de duplicado.
+
+    `duplicate_of` es la señal exacta de spec 003; `possible_duplicates` y
+    `semantic_search`, la señal semántica consultiva de spec 006.
+    """
 
     incident: Incident
     triage: TriageResult
     duplicate_of: Tuple[str, ...]
+    possible_duplicates: Tuple[SimilarIncidentMatch, ...] = ()
+    semantic_search: SemanticSearchState = "disabled"
 
     @property
     def is_duplicate(self) -> bool:
@@ -178,10 +187,13 @@ class IncidentService:
         clock: ClockPort,
         repository: IncidentRepositoryPort,
         id_generator: Optional[IncidentIdGeneratorPort] = None,
+        duplicate_detector: Optional[DuplicateDetectorPort] = None,
     ) -> None:
         self._clock = clock
         self._repository = repository
         self._id_generator = id_generator
+        # Sin detector, solo la señal exacta de spec 003 (búsqueda semántica `disabled`).
+        self._duplicate_detector = duplicate_detector
 
     def check_health(self) -> bool:
         """`True` si el almacén responde a una consulta real (spec 004 FR-001–FR-004).
@@ -285,7 +297,9 @@ class IncidentService:
         3. Clasifica el texto con el triaje canónico de un solo reporte (FR-003, FR-023).
         4. Guarda sin reemplazar (`add_incident`); un identificador generado que choca se
            regenera, uno enviado por el cliente propaga el conflicto (409).
-        5. Después de guardar, busca abiertos con la misma clave (FR-007, FR-011).
+        5. Después de guardar, busca abiertos con la misma clave (FR-007, FR-011) y, si hay
+           detector, posibles duplicados semánticos (spec 006 FR-008). La señal semántica
+           nunca cambia el resultado del registro (spec 006 FR-012).
 
         Nunca modifica otro incidente (FR-009).
 
@@ -329,6 +343,18 @@ class IncidentService:
             self._repository.add_incident(incident)
         else:
             incident = self._add_with_generated_id(build)
+
+        if self._duplicate_detector is not None:
+            detection = self._duplicate_detector.detect_open_duplicates(
+                incident.incident_id, request.title, request.raw_text, incident.duplicate_group_key
+            )
+            return IncidentCreation(
+                incident=incident,
+                triage=triage,
+                duplicate_of=detection.duplicate_of,
+                possible_duplicates=detection.possible_duplicates,
+                semantic_search=detection.semantic_search,
+            )
 
         duplicate_of: Tuple[str, ...] = ()
         if incident.duplicate_group_key is not None:
@@ -423,9 +449,10 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
 
 
 def creation_to_contract(creation: IncidentCreation) -> Dict[str, Any]:
-    """Proyecta una creación al cuerpo JSON de spec 003 (mismo valor por HTTP y CLI).
+    """Proyecta una creación al cuerpo JSON de spec 003 más los campos de spec 006.
 
-    No publica `duplicate_type` ni `merge`: describen la correlación de un lote.
+    Mismo valor por HTTP, CLI y MCP. No publica `duplicate_type` ni `merge`: describen la
+    correlación de un lote. `possible_duplicates` no lleva `raw_text`.
     """
     incident, triage = creation.incident, creation.triage
     return {
@@ -442,6 +469,17 @@ def creation_to_contract(creation: IncidentCreation) -> Dict[str, Any]:
         "analysis": list(triage.analysis),
         "is_duplicate": creation.is_duplicate,
         "duplicate_of": list(creation.duplicate_of),
+        "possible_duplicates": [
+            {
+                "incident_id": match.incident_id,
+                "title": match.title,
+                "component": match.component,
+                "status": match.status,
+                "similarity_score": match.similarity_score,
+            }
+            for match in creation.possible_duplicates
+        ],
+        "semantic_search": creation.semantic_search,
     }
 
 

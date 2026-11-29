@@ -174,9 +174,14 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
             dict con `incident_id` (el enviado o el generado), `title`, `status` ("OPEN"),
             `created_at` y `resolved_at` (ISO 8601 con desfase -05:00; `resolved_at` es
             null), `severity`, `component`, `recommended_team`, `action`,
-            `duplicate_group_key` (str o null), `analysis` (lista), `is_duplicate` (bool)
-            y `duplicate_of` (lista de ids de incidentes abiertos con la misma clave). Es
-            el mismo cuerpo que `POST /api/v1/incidents` y `cli create --format json`.
+            `duplicate_group_key` (str o null), `analysis` (lista), `is_duplicate` (bool),
+            `duplicate_of` (lista de ids de incidentes abiertos con la misma clave),
+            `possible_duplicates` (lista consultiva de incidentes abiertos con texto
+            parecido: `incident_id`, `title`, `component`, `status` y `similarity_score`;
+            nunca repite ids de `duplicate_of`) y `semantic_search` ("enabled";
+            "disabled" si no está configurada; "unavailable" si falló, y el registro se
+            guarda igual). Es el mismo cuerpo que `POST /api/v1/incidents` y
+            `cli create --format json`.
 
         Errors:
             error [invalid_payload] title|raw_text: vacío, solo espacios o demasiado largo.

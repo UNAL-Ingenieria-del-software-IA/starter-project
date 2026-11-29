@@ -18,7 +18,12 @@ SRC = Path(__file__).resolve().parent.parent / "src"
 FORBIDDEN_ROOTS = {
     "json", "pathlib", "sqlite3", "psycopg", "argparse", "os",
     "fastapi", "starlette", "pydantic", "typer", "click", "uvicorn", "httpx",
+    # Búsqueda semántica (spec 006 RNF-003): solo en src/adapters/outbound/ y tests/.
+    "pgvector", "langchain_core", "langchain_google_genai", "langgraph",
 }
+
+# Raíces que un canal de entrada tampoco importa (Art. 2.4 y 2.8; spec 006 RNF-003).
+INBOUND_FORBIDDEN_ROOTS = {"sqlite3", "psycopg", "pgvector", "langchain_core", "langchain_google_genai", "langgraph"}
 
 # Prefijos `src.*` permitidos por capa (dirección adapters → application → domain).
 ALLOWED_SRC_PREFIXES = {
@@ -73,7 +78,7 @@ def test_canales_de_entrada_no_conocen_persistencia():
     violations = []
     for path in sorted((SRC / "adapters" / "inbound").rglob("*.py")):
         for lineno, module in _imports(path):
-            if module.split(".")[0] in {"sqlite3", "psycopg"} or module.startswith("src.adapters.outbound"):
+            if module.split(".")[0] in INBOUND_FORBIDDEN_ROOTS or module.startswith("src.adapters.outbound"):
                 violations.append(f"{path.relative_to(SRC.parent)}:{lineno} importa {module}")
     assert not violations, "\n".join(violations)
 
@@ -94,4 +99,20 @@ def test_dominio_no_lee_el_reloj():
                 and node.func.attr in {"now", "today", "utcnow"}
             ):
                 offenders.append(f"{path.relative_to(SRC.parent)}:{node.lineno}")
+    assert not offenders, offenders
+
+
+def test_rnf001_dominio_intacto():
+    """
+    Given los módulos de src/domain/
+    When  se buscan referencias a la búsqueda semántica
+    Then  no existe ninguna: similitud, embeddings y vectores viven fuera del núcleo
+          (spec 006 RNF-001)
+    """
+    offenders = []
+    for path in _layer_files("domain"):
+        text = path.read_text(encoding="utf-8").lower()
+        for term in ("pgvector", "embedding", "semantic", "similar", "langchain"):
+            if term in text:
+                offenders.append(f"{path.relative_to(SRC.parent)} menciona {term!r}")
     assert not offenders, offenders

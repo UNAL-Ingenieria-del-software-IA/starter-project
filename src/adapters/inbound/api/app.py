@@ -272,10 +272,13 @@ def create_app(service: IncidentService) -> FastAPI:
         )
         # Solo identificador, aviso, duración y código: nunca título ni texto (spec 003 FR-021).
         logger.info(
-            "Incidente creado: incident_id=%s is_duplicate=%s duplicados=%d duracion_ms=%.1f codigo=201",
+            "Incidente creado: incident_id=%s is_duplicate=%s duplicados=%d similares=%d semantica=%s "
+            "duracion_ms=%.1f codigo=201",
             creation.incident.incident_id,
             creation.is_duplicate,
             len(creation.duplicate_of),
+            len(creation.possible_duplicates),
+            creation.semantic_search,
             (time.perf_counter() - started) * 1000,
         )
         return creation_to_contract(creation)

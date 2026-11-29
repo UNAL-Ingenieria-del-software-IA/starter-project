@@ -137,6 +137,9 @@ def _render_creation_table(body: dict) -> str:
     if body["is_duplicate"]:
         # El aviso es resultado, no diagnóstico: va a stdout (contrato CLI de spec 003).
         lines.append(f"AVISO: duplica incidentes abiertos: {', '.join(body['duplicate_of'])}")
+    for match in body["possible_duplicates"]:
+        # Señal semántica consultiva (spec 006 FR-010): también es resultado, va a stdout.
+        lines.append(f"SIMILAR: {match['incident_id']} ({match['similarity_score']:.4f})")
     return "\n".join(lines)
 
 

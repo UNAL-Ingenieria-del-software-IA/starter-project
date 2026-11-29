@@ -109,6 +109,16 @@ class CreateIncidentRequest(BaseModel):
     resolved_at: Optional[StrictStr] = None
 
 
+class PossibleDuplicateOut(BaseModel):
+    """Posible duplicado semántico (spec 006): consultivo, sin `raw_text`."""
+
+    incident_id: str
+    title: str
+    component: str
+    status: IncidentStatus
+    similarity_score: float
+
+
 class IncidentCreatedResponse(BaseModel):
     """Respuesta `201` de la creación; idéntica al `create --format json` del CLI (FR-020)."""
 
@@ -125,6 +135,8 @@ class IncidentCreatedResponse(BaseModel):
     analysis: List[str]
     is_duplicate: bool
     duplicate_of: List[str]
+    possible_duplicates: List[PossibleDuplicateOut]
+    semantic_search: Literal["enabled", "disabled", "unavailable"]
 
 
 class SLAQueryParams(BaseModel):

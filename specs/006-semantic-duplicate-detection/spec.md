@@ -4,9 +4,9 @@
 
 **Creado**: 2026-11-29
 
-**Estado**: Borrador. Se especifica **antes** de implementar (orden de F1). No hay código
-todavía. Las dependencias de gobernanza D-G1 a D-G3 están abiertas (ver «Dependencias») y
-bloquean la implementación hasta que se resuelvan.
+**Estado**: Implementada (2026-11-29) después de especificarse, pero **sin el ADR** que piden
+D-G1 a D-G3: por decisión del usuario del 2026-11-29 la implementación no esperó al ADR.
+Esas dependencias de gobernanza siguen abiertas (ver «Dependencias»).
 
 **Entrada**: Descripción del usuario: "Definir en `src/application/ports.py` los puertos
 `IncidentSemanticSearchPort` (`index_incident`, `search_similar`) y `DuplicateDetectorPort`
@@ -191,9 +191,15 @@ Pruebas de requisito sin escenario:
 | Prueba | Requisito |
 |---|---|
 | `test_fr005_precondiciones_de_search_similar` | FR-005 |
+| `test_fr010_tabla_cli_muestra_similares` | FR-010 |
 | `test_fr016_dimension_distinta_de_768` | FR-016 |
 | `test_rnf001_dominio_intacto` (en `tests/test_arquitectura.py`) | RNF-001 |
-| `test_rnf003_puertos_runtime_checkable` | RNF-003 |
+| `test_rnf003_puertos_runtime_checkable` | RNF-003, FR-011 |
+| `test_rnf005_sqlite_no_carga_pgvector_ni_langchain` | RNF-005 |
+
+E10–E12 leen `INCIDENTOPS_TEST_PGVECTOR_URL` o, si no está, `INCIDENTOPS_TEST_POSTGRES_URL`.
+La base debe tener disponible la extensión `vector`: el servicio `db-test` de
+`docker-compose.yml` usa `postgres:16-alpine`, que no la trae.
 
 ### Casos borde
 
@@ -394,8 +400,9 @@ deberán incluir los dos campos (`[]` y `"disabled"` sobre el almacén de demost
 - **D-G3**: `docker-compose.yml` cambió la imagen `db` de `postgres:16-alpine` (fijada por
   ADR-004) a `pgvector/pgvector:pg16`. Requiere un ADR que reemplace parcialmente ADR-004.
 
-Mientras D-G1 a D-G3 sigan abiertas, la implementación no debe empezar (F1) y el criterio
-F4 (f) no se cumple para esta funcionalidad.
+La implementación se hizo con D-G1 a D-G3 abiertas, por decisión del usuario del
+2026-11-29. Mientras sigan abiertas, el criterio F4 (f) no se cumple para esta
+funcionalidad.
 
 ### Técnicas
 
@@ -408,6 +415,7 @@ F4 (f) no se cumple para esta funcionalidad.
 - ¿El umbral `0.45` es adecuado para `gemini-embedding-001` a 768 dimensiones? Debe
   calibrarse con `data/sample_incidents.json` antes de fijarlo; podría pasar a ser
   configurable.
-- ¿Conviene usar el tipo de tarea `SEMANTIC_SIMILARITY` (simétrico) en lugar de los tipos
-  por defecto de documento y consulta, ya que se comparan incidentes con incidentes?
+- ~~¿Conviene usar el tipo de tarea `SEMANTIC_SIMILARITY`?~~ Resuelta en la implementación:
+  sí, porque se comparan incidentes con incidentes. El proveedor por defecto la fija para
+  indexar y para buscar.
 - ¿Debe existir una operación de reindexación para el seed y los incidentes previos?
