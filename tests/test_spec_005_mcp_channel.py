@@ -1,6 +1,8 @@
-"""Pruebas del adaptador MCP (`src/adapters/inbound/mcp_server.py`).
+"""Aceptación de la spec 005 — Canal MCP para asistentes LLM.
 
-Verifican que el tercer canal:
+Cada escenario E1–E12 de `specs/005-mcp-inbound-channel/spec.md` tiene una función
+`test_bdd_eN_*` con su Given/When/Then; las funciones `test_fr…`/`test_rnf…` cubren
+requisitos sin escenario. Verifican que el tercer canal:
 1. delega en `IncidentService` y devuelve el mismo JSON que el CLI (paridad, Art. 2.7);
 2. traduce las excepciones del caso de uso a `ToolError` con el formato del CLI;
 3. nunca escribe en stdout (canal JSON-RPC) y no registra títulos ni texto crudo;
@@ -17,6 +19,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -157,11 +160,15 @@ def _cli_json(args: Sequence[str]) -> Dict[str, Any]:
         pytest.param("check_health", {}, ["health"], id="health"),
     ],
 )
-def test_mcp_devuelve_el_mismo_json_que_el_cli(tool, arguments, cli_args):
+def test_bdd_e1_mismo_cuerpo_que_la_terminal(tool, arguments, cli_args):
     """
-    Given un almacén de demo idéntico para el CLI y para el servidor MCP
-    When  se invoca la herramienta y el subcomando equivalente con `--format json`
-    Then  el contenido estructurado y el texto JSON de MCP son iguales al cuerpo del CLI
+    Given dos almacenes de demostración idénticos y el instante de referencia
+          `2026-11-24T09:00:00`
+    When  el asistente invoca una herramienta y la terminal ejecuta el subcomando
+          equivalente con `--format json`
+    Then  el resultado estructurado de la herramienta es idéntico al cuerpo JSON de la
+          terminal
+    And   el texto de la respuesta es ese mismo JSON
     """
     result = _call(_server(), tool, arguments)
 
@@ -172,12 +179,8 @@ def test_mcp_devuelve_el_mismo_json_que_el_cli(tool, arguments, cli_args):
     assert [json.loads(text) for text in texts] == [expected]
 
 
-def test_salida_estructurada_sin_envoltorio_result():
-    """
-    Given el servidor MCP
-    When  se listan las herramientas
-    Then  cada esquema de salida es el objeto del contrato, no `{"result": …}`
-    """
+def test_fr012_salida_estructurada_sin_envoltorio():
+    """FR-012: cada esquema de salida es el objeto del contrato, no `{"result": …}`."""
     tools = asyncio.run(_server().list_tools())
 
     for tool in tools:
@@ -185,41 +188,47 @@ def test_salida_estructurada_sin_envoltorio_result():
         assert "result" not in tool.output_schema.get("required", []), tool.name
 
 
-def test_create_y_sla_comparten_estado_en_la_misma_sesion():
+def test_bdd_e2_registro_visible_en_la_misma_sesion():
     """
-    Given un servidor MCP (proceso de larga vida)
-    When  se crea un incidente sin identificador y luego se audita su SLA
-    Then  el identificador generado existe para la segunda llamada
+    Given un servidor MCP en marcha sobre el almacén de demostración en memoria
+    When  el asistente registra un incidente sin identificador y después audita su SLA
+          con el identificador devuelto
+    Then  el identificador tiene la forma `INC-<HEX8>`
+    And   la auditoría encuentra el incidente con estado `OPEN`
     """
     server = _server()
 
     created = _ok(server, "create_incident", {"title": "BD lenta", "raw_text": "Latencia alta en consultas de la base"})
     audit = _ok(server, "evaluate_incident_sla", {"incident_id": created["incident_id"]})
 
-    assert created["incident_id"] == "INC-0000A001"
+    assert re.fullmatch(r"INC-[0-9A-F]{8}", created["incident_id"])
     assert audit["incident_id"] == created["incident_id"]
     assert audit["status"] == "OPEN"
 
 
-def test_create_avisa_duplicado_abierto():
+def test_bdd_e3_registro_avisa_duplicados():
     """
-    Given la demo con INC-2001 abierto en la clave `payment-availability`
-    When  se crea otro incidente de caída de pagos
-    Then  la respuesta marca el duplicado sin modificar INC-2001
+    Given el almacén de demostración, donde `INC-2001` está abierto como caída de pagos
+    When  el asistente registra otro reporte de caída total del gateway de pagos
+    Then  la respuesta indica `is_duplicate: true`
+    And   `duplicate_of` incluye `INC-2001`, que no se modifica
     """
     server = _server()
+    before = _ok(server, "evaluate_incident_sla", {"incident_id": "INC-2001", "reference_time": "2026-11-24T09:00:00"})
 
     created = _ok(server, "create_incident", {"title": "Pagos", "raw_text": "Caída total del gateway de pagos"})
 
     assert created["is_duplicate"] is True
     assert "INC-2001" in created["duplicate_of"]
+    after = _ok(server, "evaluate_incident_sla", {"incident_id": "INC-2001", "reference_time": "2026-11-24T09:00:00"})
+    assert after == before
 
 
-def test_triage_no_toca_el_repositorio():
+def test_bdd_e4_triaje_no_depende_del_almacen():
     """
-    Given un repositorio que falla al listar activos
-    When  se clasifica un reporte
-    Then  el triaje responde igual: no depende del almacén (Art. III.4)
+    Given un almacén que falla al listar incidentes
+    When  el asistente clasifica el reporte «Error 500 en login»
+    Then  recibe un resultado con `severity`, `component`, `recommended_team` y `action`
     """
     result = _ok(_server(FailingIncidentRepository()), "triage_incident", {"incident_id": "R", "raw_text": "Error 500 en login"})
 
@@ -252,23 +261,21 @@ def test_triage_no_toca_el_repositorio():
         ("create_incident", {"title": "t", "raw_text": "x", "incident_id": "INC-2001"}, "incident_id_conflict", "incident_id"),
     ],
 )
-def test_errores_previstos_llegan_con_codigo_y_campo(tool, arguments, code, field):
+def test_bdd_e5_error_previsto_con_codigo_y_campo(tool, arguments, code, field):
     """
-    Given una entrada inválida, un incidente inexistente o un id en conflicto
-    When  se invoca la herramienta
-    Then  devuelve un error de herramienta `error [<código>] <campo>: …` (formato del CLI)
+    Given el almacén de demostración
+    When  el asistente invoca una herramienta con una entrada que el caso de uso rechaza
+    Then  la respuesta es un error de herramienta
+    And   su texto contiene `error [<código>] <campo>:` con el mismo código que usa la
+          terminal
     """
     text = _error_text(_server(), tool, arguments)
 
     assert f"error [{code}] {field}:" in text
 
 
-def test_argumento_obligatorio_ausente_es_error_de_validacion():
-    """
-    Given el esquema de entrada de `evaluate_incident_sla`
-    When  se omite `incident_id`
-    Then  el SDK lo rechaza como error de herramienta antes de llamar al servicio
-    """
+def test_fr011_argumento_obligatorio_ausente():
+    """FR-011: omitir `incident_id` es un error de herramienta antes de llegar al caso de uso."""
     with pytest.raises(ToolError):
         _call(_server(), "evaluate_incident_sla", {})
 
@@ -280,23 +287,25 @@ def test_argumento_obligatorio_ausente_es_error_de_validacion():
         ("get_active_incidents_summary", {}),
     ],
 )
-def test_almacen_caido_es_database_unavailable(tool, arguments):
+def test_bdd_e6_almacen_caido_es_database_unavailable(tool, arguments):
     """
-    Given un almacén que pierde la conexión (`StoreUnavailableError`)
-    When  se invoca una herramienta que lo lee
-    Then  el error es `database_unavailable` y no menciona la URL ni el driver
+    Given un almacén que pierde la conexión al leer
+    When  el asistente audita un SLA o pide el resumen de activos
+    Then  recibe el error `error [database_unavailable]`
+    And   el texto no menciona la URL de la base ni el motor
     """
     text = _error_text(_server(UnavailableOnReadRepository()), tool, arguments)
 
     assert "error [database_unavailable]" in text
-    assert "postgresql" not in text.lower()
+    assert not any(engine in text.lower() for engine in ("postgresql", "sqlite", "://"))
 
 
-def test_fallo_inesperado_solo_nombra_el_tipo():
+def test_bdd_e7_fallo_inesperado_sin_detalles():
     """
-    Given un almacén que lanza un error inesperado con un mensaje interno
-    When  se pide el resumen
-    Then  el error es `internal_error` con el tipo, sin el mensaje original
+    Given un almacén que falla con un mensaje interno «fallo simulado del almacén»
+    When  el asistente pide el resumen de activos
+    Then  recibe `error [internal_error] -: RuntimeError`
+    And   el mensaje interno no aparece
     """
     text = _error_text(_server(FailingIncidentRepository()), "get_active_incidents_summary", {})
 
@@ -304,11 +313,12 @@ def test_fallo_inesperado_solo_nombra_el_tipo():
     assert "fallo simulado" not in text
 
 
-def test_check_health_informa_unavailable_sin_error():
+def test_bdd_e8_sonda_unavailable_como_resultado():
     """
     Given un almacén que no responde a la sonda
-    When  se invoca `check_health`
-    Then  devuelve el cuerpo `unavailable` como resultado, no como error
+    When  el asistente invoca `check_health`
+    Then  recibe como resultado, no como error, el cuerpo exacto
+          `{"status": "error", "database": "unavailable"}`
     """
     result = _ok(_server(ToggleHealthRepository(available=False)), "check_health", {})
 
@@ -318,12 +328,8 @@ def test_check_health_informa_unavailable_sin_error():
 # --- 3. stdout limpio y registros sin datos sensibles --------------------------------
 
 
-def test_fuente_sin_print_ni_stdout():
-    """
-    Given el módulo del adaptador MCP
-    When  se inspecciona su AST
-    Then  no llama a `print` ni referencia `sys.stdout` (stdout es del protocolo)
-    """
+def test_rnf001_fuente_sin_print_ni_stdout():
+    """RNF-001: el adaptador no llama a `print` ni referencia `sys.stdout`."""
     tree = ast.parse(MCP_SOURCE.read_text(encoding="utf-8"))
 
     offenders = [
@@ -335,12 +341,8 @@ def test_fuente_sin_print_ni_stdout():
     assert offenders == []
 
 
-def test_fuente_sin_imports_de_persistencia_dominio_ni_agentes():
-    """
-    Given el módulo del adaptador MCP
-    When  se inspeccionan sus importaciones
-    Then  solo depende de `mcp`, la biblioteca estándar y `src.application`
-    """
+def test_rnf003_fuente_sin_imports_prohibidos():
+    """RNF-003: el adaptador no importa persistencia, dominio, agentes ni adaptadores de salida."""
     tree = ast.parse(MCP_SOURCE.read_text(encoding="utf-8"))
     banned = ("sqlite3", "psycopg", "pgvector", "langgraph", "langchain", "src.domain", "src.adapters.outbound")
 
@@ -349,12 +351,8 @@ def test_fuente_sin_imports_de_persistencia_dominio_ni_agentes():
     assert [module for module in modules if module.startswith(banned)] == []
 
 
-def test_registros_solo_con_metadatos(caplog):
-    """
-    Given una creación con título y texto reconocibles
-    When  se ejecuta la herramienta
-    Then  el registro lleva herramienta, resultado y duración, nunca título ni texto
-    """
+def test_rnf002_registros_solo_con_metadatos(caplog):
+    """RNF-002: el registro de una creación lleva herramienta, resultado y duración, nunca título ni texto."""
     caplog.set_level(logging.INFO, logger="incidentops.mcp")
 
     _ok(_server(), "create_incident", {"title": "TITULO-SECRETO", "raw_text": "TEXTO-SECRETO caída de pagos"})
@@ -399,11 +397,14 @@ def _env(**overrides: str) -> Dict[str, str]:
     return env
 
 
-def test_stdio_real_solo_emite_json_rpc_en_stdout():
+def test_bdd_e9_stdout_solo_protocolo():
     """
-    Given el servidor arrancado como módulo sobre stdio con la demo en memoria
-    When  un cliente inicializa, lista herramientas y llama a tres de ellas
-    Then  cada línea de stdout es un mensaje JSON-RPC 2.0 y las respuestas son correctas
+    Given el servidor arrancado sobre stdio con el almacén de demostración en memoria
+    When  un cliente lo inicializa, lista sus herramientas y llama a
+          `get_active_incidents_summary`, `evaluate_incident_sla` con `INC-9999` y `check_health`
+    Then  cada línea de stdout es un mensaje JSON-RPC 2.0
+    And   las cinco herramientas aparecen en orden, el resumen tiene incidentes activos, la
+          auditoría de `INC-9999` es un error y la sonda responde `connected`
     """
     lines, responses = _stdio_session(
         _env(),
@@ -430,11 +431,13 @@ def test_stdio_real_solo_emite_json_rpc_en_stdout():
     assert responses[5]["result"]["structuredContent"] == {"status": "ok", "database": "connected"}
 
 
-def test_stdio_database_url_invalida_sale_con_4_sin_tocar_stdout():
+def test_bdd_e10_configuracion_invalida_sale_con_4():
     """
-    Given `DATABASE_URL` con un esquema no admitido que lleva credenciales
-    When  se arranca el servidor MCP
-    Then  sale con código 4, stdout queda vacío y stderr nombra solo el esquema
+    Given `DATABASE_URL=mysql://usuario:clave@host/db`
+    When  se arranca el servidor
+    Then  el proceso termina con código `4`
+    And   stdout queda vacío
+    And   stderr nombra el esquema `'mysql'` y no contiene `clave`
     """
     completed = subprocess.run(
         [sys.executable, "-X", "utf8", "-m", "src.adapters.inbound.mcp_server"],
@@ -456,12 +459,15 @@ def test_stdio_database_url_invalida_sale_con_4_sin_tocar_stdout():
 # --- 4. Docstrings y anotaciones para el cliente LLM ---------------------------------
 
 
-def test_herramientas_publicadas_con_docstrings_completos():
+def test_bdd_e11_herramientas_descritas_por_completo():
     """
     Given el servidor MCP
-    When  se listan sus herramientas
-    Then  están las cinco y cada descripción es multilínea, con Funcionamiento, Args,
-          Returns y Errors, y nombra cada uno de sus parámetros
+    When  un cliente lista sus herramientas
+    Then  aparecen `triage_incident`, `create_incident`, `get_active_incidents_summary`,
+          `evaluate_incident_sla` y `check_health`, en ese orden
+    And   cada descripción ocupa al menos diez líneas con las secciones «Funcionamiento y
+          efectos», «Args», «Returns» y «Errors»
+    And   nombra cada uno de los parámetros de su esquema de entrada
     """
     tools = {tool.name: tool for tool in asyncio.run(_server().list_tools())}
 
@@ -475,11 +481,12 @@ def test_herramientas_publicadas_con_docstrings_completos():
             assert f"{parameter}:" in description, f"{name} no documenta {parameter}"
 
 
-def test_anotaciones_distinguen_consulta_de_escritura():
+def test_bdd_e12_solo_el_registro_es_escritura():
     """
     Given el servidor MCP
-    When  se listan sus herramientas
-    Then  solo `create_incident` declara que modifica estado
+    When  un cliente lista sus herramientas
+    Then  `create_incident` declara que modifica estado
+    And   las otras cuatro se declaran de solo lectura
     """
     tools = asyncio.run(_server().list_tools())
 

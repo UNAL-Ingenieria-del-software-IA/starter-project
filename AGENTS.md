@@ -20,8 +20,9 @@ of this exception; `psycopg[binary]` is covered by the accepted ADR-004 (constit
 `src/adapters/inbound/mcp_server.py` instead of Art. 2.5's package `src/adapters/inbound/mcp/`
 (user decision of 2026-11-29), and its dependency `mcp[cli]` is outside T2 with no ADR, which
 T5 requires. The stack ADR above must cover both (record `mcp`, amend Art. 2.5) or the module
-must move to the package. There is no spec with BDD scenarios for this channel yet (F1);
-`tests/test_mcp_server.py` covers it with unit tests. Until then, F4 (f) is not met for MCP.
+must move to the package. Spec 005 (`specs/005-mcp-inbound-channel/spec.md`, E1–E12) was
+written after the implementation, so F1's order was not followed; `tests/test_spec_005_mcp_channel.py`
+automates it. Until the ADR exists, F4 (f) is not met for MCP.
 
 **Open governance deviation (H003):** constitution 3.0.0 (`.specify/memory/constitution.md`)
 and the `docs/constitution.md` Art. 1.8/2.4 amendments were adopted **without** the ADR that
@@ -37,7 +38,7 @@ replaces them. Until then, F4 (f) is not met for H003.
 ```bash
 uv sync                                                      # behind the local TLS proxy: uv sync --system-certs
 uv run ruff check src/                                       # lint + hexagonal boundaries (TID251/TID252), run first
-uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004) + MCP adapter + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
+uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
 uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below)
 uv run python -X utf8 -m pytest -v -m docker                 # needs Docker + Compose v2; isolated projects, slow (~minutes)
 uv run python -X utf8 -m src.sla_calculator                  # SLA regression: 12 assertions, exits 1 on failure
@@ -94,7 +95,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
   - Each tool returns the same projection as the CLI's `--format json`. Annotate tools `-> dict[str, Any]`: `typing.Dict[...]` makes the SDK wrap structured output in `{"result": …}`, and bare `dict` disables it.
   - Service exceptions become `ToolError("error [<code>] <field>: <message>")` in `_invoke` (`database_unavailable` for `StoreUnavailableError`, type name only for anything else).
   - stdout is the JSON-RPC channel: never `print`. Logs go through `logging` (the SDK sends them to stderr) with tool, outcome and duration only.
-  - Tool docstrings are the description the LLM client sees: keep the `Funcionamiento y efectos` / `Args` / `Returns` / `Errors` sections (asserted by `tests/test_mcp_server.py`).
+  - Tool docstrings are the description the LLM client sees: keep the `Funcionamiento y efectos` / `Args` / `Returns` / `Errors` sections (asserted by spec 005 E11 in `tests/test_spec_005_mcp_channel.py`).
   - The service is built once per process, so with `sqlite:///:memory:` a `create_incident` is visible to a later call. A bad `DATABASE_URL` exits `4` with a stderr line naming only the scheme.
 - `src/adapters/outbound/`:
   - `clock.py` — `SystemClock`, `FixedClock`.
