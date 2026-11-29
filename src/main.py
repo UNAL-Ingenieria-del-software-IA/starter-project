@@ -8,13 +8,15 @@ adaptadores primarios reciben `IncidentService` ya construido.
     uv run python -X utf8 -m src.adapters.inbound.cli triage --raw-text "..."
     uv run python -X utf8 -m src.adapters.inbound.cli summary --format json
     uv run python -X utf8 -m src.adapters.inbound.cli health --format json
+    uv run python -X utf8 -m src.adapters.inbound.mcp_server        # MCP sobre stdio
 
 `app` se construye bajo demanda (`__getattr__` de módulo, PEP 562): importar este módulo
 desde el CLI no crea el servicio HTTP ni importa FastAPI. `uvicorn src.main:app` resuelve
 `app` con `getattr` y sigue funcionando.
 
 Arranque por canal (ADR-004, spec 004 FR-019): la API arranca degradada aunque el almacén
-no responda (`require_health=False`) y lo informa `GET /health`; la CLI conserva el fallo
+no responda (`require_health=False`) y lo informa `GET /health`; el servidor MCP arranca
+igual y lo informa la herramienta `check_health`; la CLI conserva el fallo
 temprano (`StoreUnavailableError`) salvo en `health`, que lo convierte en `unavailable`.
 """
 
@@ -87,6 +89,18 @@ def build_service(
 
 
 cli = create_cli(build_service)
+
+
+def mcp_server() -> Any:
+    """Construye el servidor MCP (tercer canal) sobre el caso de uso compartido.
+
+    Arranque degradado, como HTTP (FR-019): el proceso vive toda la sesión del cliente y
+    `check_health` informa si el almacén no responde. La importación es diferida para que
+    las invocaciones del CLI no carguen el SDK `mcp`.
+    """
+    from src.adapters.inbound.mcp_server import create_mcp_server
+
+    return create_mcp_server(lambda: build_service(require_health=False))
 
 
 def __getattr__(name: str) -> Any:

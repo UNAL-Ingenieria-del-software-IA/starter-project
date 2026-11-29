@@ -1,0 +1,338 @@
+"""Adaptador MCP (tercer canal primario) sobre el SDK oficial `mcp` v2 (`MCPServer`).
+
+Uso (transporte stdio):
+    uv run python -X utf8 -m src.adapters.inbound.mcp_server
+
+Solo traduce argumentos, llama a `IncidentService` y devuelve las mismas proyecciones que
+HTTP y CLI (`to_contract`, `summary_to_contract`, `creation_to_contract`,
+`sla_audit_to_contract`, `health_to_contract`): la paridad entre canales sale por
+construcción (Art. 2.7). No importa dominio, persistencia ni librerías de agentes.
+
+`stdout` pertenece al protocolo JSON-RPC: este módulo nunca escribe en él. Los diagnósticos
+van por `logging`, que el SDK dirige a `stderr`, y solo llevan herramienta, resultado y
+duración: nunca títulos, `raw_text` ni `DATABASE_URL`.
+
+Los errores previstos se devuelven como `ToolError` con el formato del CLI,
+`error [<código>] <campo>: <mensaje>`, para que el modelo pueda leerlos y corregir.
+
+Desviación abierta: el Art. 2.5 pide el paquete `src/adapters/inbound/mcp/`; este canal
+vive en `mcp_server.py` hasta que el ADR de stack enmiende las rutas (ver AGENTS.md).
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Callable, Optional, TypeVar
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+
+from src.application.ports import IncidentIdConflictError, StoreUnavailableError
+from src.application.services import (
+    CreateIncidentInput,
+    IncidentNotFoundError,
+    IncidentService,
+    ReportInput,
+    ValidationError,
+    creation_to_contract,
+    health_to_contract,
+    parse_instant,
+    parse_reference_time,
+    sla_audit_to_contract,
+    summary_to_contract,
+    to_contract,
+)
+
+ServiceFactory = Callable[[], IncidentService]
+_T = TypeVar("_T")
+
+_log = logging.getLogger("incidentops.mcp")
+
+_INSTRUCTIONS = (
+    "IncidentOps: triaje determinista de incidentes y auditoría de SLA. La severidad se "
+    "decide por impacto, nunca por palabras de urgencia. Las fechas son ISO 8601; sin zona "
+    "se interpretan como hora de Bogotá (UTC-5). Los errores llegan como "
+    "'error [<código>] <campo>: <mensaje>'."
+)
+
+
+def _tool_error(code: str, message: str, field: Optional[str] = None) -> ToolError:
+    return ToolError(f"error [{code}] {field or '-'}: {message}")
+
+
+def _invoke(tool: str, call: Callable[[], _T]) -> _T:
+    """Ejecuta un caso de uso, traduce sus excepciones y registra solo metadatos en stderr."""
+    started = time.perf_counter()
+    outcome = "ok"
+    try:
+        return call()
+    except ValidationError as exc:
+        outcome = exc.code
+        raise _tool_error(exc.code, exc.message, exc.field) from None
+    except IncidentNotFoundError as exc:
+        outcome = "incident_not_found"
+        raise _tool_error("incident_not_found", str(exc), "incident_id") from None
+    except IncidentIdConflictError as exc:
+        outcome = "incident_id_conflict"
+        raise _tool_error("incident_id_conflict", str(exc), "incident_id") from None
+    except StoreUnavailableError:
+        outcome = "database_unavailable"
+        raise _tool_error("database_unavailable", "el almacén de incidentes no responde.") from None
+    except Exception as exc:  # noqa: BLE001 — solo el tipo: nunca títulos, texto ni URL.
+        outcome = "internal_error"
+        raise _tool_error("internal_error", type(exc).__name__) from None
+    finally:
+        _log.info("tool=%s outcome=%s duration_ms=%.1f", tool, outcome, (time.perf_counter() - started) * 1000)
+
+
+def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
+    """Construye el servidor MCP; la raíz de composición inyecta la fábrica del servicio.
+
+    El servicio se crea una vez: el proceso vive toda la sesión del cliente, de modo que con
+    `sqlite:///:memory:` un `create_incident` es visible para un `evaluate_incident_sla`
+    posterior. Como HTTP, el canal arranca degradado (`require_health=False`) si el almacén
+    no responde, y `check_health` lo informa.
+    """
+    service = service_factory()
+    mcp = MCPServer(name="incidentops", instructions=_INSTRUCTIONS, log_level="INFO")
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
+    def triage_incident(incident_id: str, raw_text: str) -> dict[str, Any]:
+        """Clasifica el texto crudo de un reporte de incidente sin guardarlo.
+
+        Funcionamiento y efectos:
+            Ejecuta el triaje determinista de IncidentOps (señales → severidad → componente
+            → correlación) sobre un único reporte. Solo consulta: no crea, no modifica y no
+            lee incidentes del almacén. Úsala para responder «¿qué severidad, componente y
+            equipo corresponden a este reporte?» antes de decidir si registrarlo. Para
+            registrarlo y detectar duplicados abiertos usa `create_incident`. La severidad
+            sale de señales de impacto (caída total, pagos, datos, seguridad…); palabras
+            como «urgente», «hoy» o «ASAP» se registran como trampas léxicas y nunca suben
+            la severidad. El instante del reporte es el reloj del servidor.
+
+        Args:
+            incident_id: Etiqueta local del reporte (p. ej. "INC-1001" o "ticket-42").
+                Debe tener algún carácter distinto de espacio. Es solo de presentación: no
+                se busca en el almacén y no aparece en la salida (el contrato de triaje no
+                tiene identidad).
+            raw_text: Texto libre del reporte, tal como lo escribió quien lo reporta.
+                No puede estar vacío ni contener solo espacios.
+
+        Returns:
+            dict con la clave `results`: lista con un elemento que tiene `severity`
+            ("P0" a "P3"), `component`, `recommended_team` ("Backend-Core",
+            "Platform-SRE", "Data-DBA" o "Security-IAM"), `action`, `duplicate_type`,
+            `duplicate_group_key` (str o null), `merge` (bool) y `analysis` (lista de
+            frases que justifican la decisión). Es el mismo cuerpo que
+            `POST /v1/triage` y que `cli triage --format json`.
+
+        Errors:
+            error [invalid_payload] incident_id: la etiqueta está vacía.
+            error [invalid_payload] reports[0].raw_text: el texto está vacío o solo
+                tiene espacios.
+            error [internal_error]: fallo inesperado; el mensaje solo nombra el tipo.
+        """
+        if not incident_id.strip():
+            raise _tool_error("invalid_payload", "la etiqueta no puede estar vacía.", "incident_id")
+        results = _invoke("triage_incident", lambda: service.triage_incident([ReportInput(raw_text=raw_text)]))
+        return {"results": [to_contract(result) for result in results]}
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+    def create_incident(
+        title: str,
+        raw_text: str,
+        incident_id: Optional[str] = None,
+        created_at: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Registra un incidente nuevo, clasificado, y avisa si duplica incidentes abiertos.
+
+        Funcionamiento y efectos:
+            PERSISTE ESTADO: inserta un incidente nuevo en el almacén con estado OPEN.
+            Clasifica `raw_text` con el mismo triaje que `triage_incident`, guarda
+            severidad, componente, equipo y clave de grupo, y después busca incidentes
+            abiertos con la misma clave de duplicado. Nunca modifica ni fusiona otro
+            incidente: el aviso de duplicado es informativo. No es idempotente: dos
+            llamadas sin `incident_id` crean dos incidentes distintos; si reintentas,
+            envía el mismo `incident_id` para que el segundo intento falle con conflicto
+            en lugar de duplicar. Úsala solo cuando el usuario quiera registrar el
+            incidente; para solo clasificar usa `triage_incident`.
+
+        Args:
+            title: Título corto del incidente, de 1 a 200 caracteres, no solo espacios.
+            raw_text: Texto crudo del reporte, de 1 a 5 000 caracteres, no solo espacios.
+            incident_id: Identificador propio con el patrón `INC-` seguido de 1 a 32
+                letras, dígitos o guiones (p. ej. "INC-PAY-001"). Si es None, el servidor
+                genera uno `INC-<8 hex en mayúsculas>` (p. ej. "INC-1A2B3C4D").
+            created_at: Instante de creación en ISO 8601, p. ej. "2026-11-24T08:15:00",
+                "2026-11-24T13:15:00Z" o "2026-11-24T08:15:00-05:00". Sin zona se
+                interpreta como hora de Bogotá (UTC-5). Si es None, se usa el reloj del
+                servidor truncado a segundos.
+
+        Returns:
+            dict con `incident_id` (el enviado o el generado), `title`, `status` ("OPEN"),
+            `created_at` y `resolved_at` (ISO 8601 con desfase -05:00; `resolved_at` es
+            null), `severity`, `component`, `recommended_team`, `action`,
+            `duplicate_group_key` (str o null), `analysis` (lista), `is_duplicate` (bool)
+            y `duplicate_of` (lista de ids de incidentes abiertos con la misma clave). Es
+            el mismo cuerpo que `POST /api/v1/incidents` y `cli create --format json`.
+
+        Errors:
+            error [invalid_payload] title|raw_text: vacío, solo espacios o demasiado largo.
+            error [invalid_payload] incident_id: no cumple el patrón `INC-…`.
+            error [invalid_timestamp] created_at: la fecha no es ISO 8601.
+            error [incident_id_conflict] incident_id: ya existe un incidente con ese id
+                (equivale a HTTP 409); no se guardó nada nuevo.
+            error [database_unavailable]: el almacén no responde; consulta `check_health`.
+            error [internal_error]: fallo inesperado. Si ocurre tras guardar, reintentar
+                con el mismo `incident_id` devuelve conflicto y confirma que existe.
+        """
+        return _invoke(
+            "create_incident",
+            lambda: creation_to_contract(
+                service.create_incident(
+                    CreateIncidentInput(
+                        title=title,
+                        raw_text=raw_text,
+                        incident_id=incident_id,
+                        created_at=parse_instant(created_at, "created_at"),
+                    )
+                )
+            ),
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
+    def get_active_incidents_summary(
+        component: Optional[str] = None,
+        reference_time: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Resume los incidentes activos y su estado de SLA en un instante.
+
+        Funcionamiento y efectos:
+            Solo consulta: lista los incidentes no resueltos (OPEN, IN_PROGRESS y
+            ESCALATION_REQUIRED) creados hasta el instante evaluado y calcula para cada uno
+            los minutos transcurridos, si incumplió su SLA y si requiere escalamiento.
+            Ordena por severidad (P0 primero), luego por minutos transcurridos (mayor
+            primero) y luego por id. Úsala para preguntas de panorama («¿qué está abierto?»,
+            «¿cuántos incumplen?»); para el detalle de un solo incidente usa
+            `evaluate_incident_sla`. Política: P0 60 min y P1 240 min en calendario 24x7;
+            P2 480 min y P3 1440 min en horario hábil de Bogotá (lunes a viernes de 08:00 a
+            18:00, sin festivos colombianos); escala al 75 % del límite e incumple solo si
+            se supera el límite.
+
+        Args:
+            component: Filtro opcional por componente exacto (p. ej. "payment-gateway").
+                Se compara sin distinguir mayúsculas e ignorando espacios alrededor. Si es
+                None, incluye todos los componentes. Una cadena vacía es un error.
+            reference_time: Instante a evaluar en ISO 8601 (p. ej. "2026-11-24T09:00:00",
+                "2026-11-24T14:00:00Z"). Sin zona se interpreta como hora de Bogotá; se
+                trunca a segundos. Si es None, se usa el reloj del servidor.
+
+        Returns:
+            dict con `reference_time` (ISO 8601 con desfase -05:00), `component_filter`
+            (filtro normalizado o null), `total_active`, `breached_count` y `incidents`:
+            lista de objetos con `incident_id`, `title`, `component`, `severity`,
+            `status`, `elapsed_minutes`, `is_breached` y `requires_escalation`. Es el
+            mismo cuerpo que `GET /api/v1/incidents/summary` y `cli summary --format json`.
+
+        Errors:
+            error [invalid_payload] component: el filtro está vacío o solo tiene espacios.
+            error [invalid_timestamp] reference_time: la fecha no es ISO 8601.
+            error [database_unavailable]: el almacén no responde; consulta `check_health`.
+            error [internal_error]: fallo inesperado; el mensaje solo nombra el tipo.
+        """
+        return _invoke(
+            "get_active_incidents_summary",
+            lambda: summary_to_contract(
+                service.get_active_incidents_summary(component, parse_reference_time(reference_time))
+            ),
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
+    def evaluate_incident_sla(incident_id: str, reference_time: Optional[str] = None) -> dict[str, Any]:
+        """Audita el SLA de un incidente existente en un instante dado.
+
+        Funcionamiento y efectos:
+            Solo consulta: no modifica el incidente ni crea registros. Busca el incidente
+            por id y calcula, con la política canónica, cuántos minutos lleva, cuántos le
+            quedan, si ya incumplió y si debe escalarse en el instante evaluado; si el
+            incidente se resolvió antes de ese instante, el tiempo se mide hasta la
+            resolución. Úsala para preguntas sobre un incidente concreto; para varios a la
+            vez usa `get_active_incidents_summary`. Política: P0 60 min y P1 240 min en
+            calendario 24x7; P2 480 min y P3 1440 min en horario hábil de Bogotá (lunes a
+            viernes de 08:00 a 18:00, sin festivos colombianos); escala al 75 % del límite
+            e incumple solo si el tiempo transcurrido supera el límite.
+
+        Args:
+            incident_id: Identificador exacto del incidente, p. ej. "INC-2001" o
+                "INC-1A2B3C4D", tal como lo devolvió `create_incident` o el resumen.
+            reference_time: Instante a evaluar en ISO 8601 (p. ej. "2026-11-24T09:00:00",
+                "2026-11-24T14:00:00Z" o con desfase "-05:00"). Sin zona se interpreta
+                como hora de Bogotá; se trunca a segundos. No puede ser anterior a la
+                creación. Si es None, se usa el reloj del servidor.
+
+        Returns:
+            dict con `incident_id`, `title`, `component`, `severity` ("P0" a "P3"),
+            `status`, `created_at`, `resolved_at` (o null), `reference_time` (ISO 8601 con
+            desfase -05:00), `resolved_at_reference` (bool: ya resuelto en ese instante),
+            `elapsed_minutes`, `allowed_minutes`, `remaining_minutes`, `is_breached` y
+            `requires_escalation`. Es el mismo cuerpo que
+            `GET /api/v1/incidents/{incident_id}/sla` y `cli sla --format json`.
+
+        Errors:
+            error [incident_not_found] incident_id: no existe (equivale a HTTP 404).
+            error [invalid_timestamp] reference_time: la fecha no es ISO 8601.
+            error [reference_before_creation] reference_time: el instante es anterior a
+                `created_at`.
+            error [database_unavailable]: el almacén no responde; consulta `check_health`.
+            error [internal_error]: fallo inesperado; el mensaje solo nombra el tipo.
+        """
+        return _invoke(
+            "evaluate_incident_sla",
+            lambda: sla_audit_to_contract(
+                service.evaluate_incident_sla(incident_id, parse_reference_time(reference_time))
+            ),
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
+    def check_health() -> dict[str, Any]:
+        """Comprueba si el almacén de incidentes responde a una consulta real.
+
+        Funcionamiento y efectos:
+            Solo consulta: ejecuta una sonda contra la base configurada (SQLite o
+            PostgreSQL), sin caché, en cada llamada. No modifica datos. Úsala cuando otra
+            herramienta devuelva `database_unavailable`, antes de una serie de operaciones,
+            o cuando el usuario pregunte si el servicio está operativo. Nunca falla por
+            una base caída: lo informa en el resultado.
+
+        Args:
+            No recibe argumentos.
+
+        Returns:
+            dict con uno de dos cuerpos exactos:
+            `{"status": "ok", "database": "connected"}` si el almacén responde, o
+            `{"status": "error", "database": "unavailable"}` si no. Es el mismo cuerpo que
+            `GET /health` y `cli health --format json`.
+
+        Errors:
+            Una base caída no es un error de la herramienta: se informa como
+            `unavailable`. Solo un fallo inesperado del servidor devuelve
+            error [internal_error].
+        """
+        return _invoke("check_health", lambda: health_to_contract(service.check_health()))
+
+    return mcp
+
+
+if __name__ == "__main__":
+    import sys
+
+    from src.main import mcp_server
+
+    try:
+        server = mcp_server()
+    except Exception as exc:  # noqa: BLE001 — configuración inválida: solo el esquema, nunca la URL.
+        sys.stderr.write(f"error [internal_error]: {exc or type(exc).__name__}\n")
+        raise SystemExit(4) from None
+    server.run()

@@ -2,7 +2,8 @@
 
 IncidentOps: Python 3.10 + `uv`. Runtime deps: `tiktoken` (context audits) plus `fastapi`,
 `uvicorn`, `pydantic`, `typer` (H001 inbound channels) and `psycopg[binary]` (H004
-PostgreSQL adapter, ADR-004); dev: `pytest`, `httpx`, `ruff`.
+PostgreSQL adapter, ADR-004) and `mcp[cli]` (MCP channel, no ADR yet — see below); dev:
+`pytest`, `httpx`, `ruff`.
 This is a Week 1 ISIA teaching repo. Code, docstrings, CLI output, and docs are in Spanish — match that.
 
 `docs/constitution.md` is the superior norm: it prevails over ADRs, specs and code. ADR-003
@@ -14,6 +15,13 @@ and `adapters/inbound/cli.py` instead of Art. 2.5's `rest/` and `cli/`. Both sta
 the stack ADR (number still unassigned: ADR-004 went to dual persistence) records the stack
 and amends Art. 2.5 or the paths are renamed. Don't add further dependencies on the strength
 of this exception; `psycopg[binary]` is covered by the accepted ADR-004 (constitution 3.2.0).
+
+**Open governance deviation (MCP channel):** the third inbound channel lives in
+`src/adapters/inbound/mcp_server.py` instead of Art. 2.5's package `src/adapters/inbound/mcp/`
+(user decision of 2026-11-29), and its dependency `mcp[cli]` is outside T2 with no ADR, which
+T5 requires. The stack ADR above must cover both (record `mcp`, amend Art. 2.5) or the module
+must move to the package. There is no spec with BDD scenarios for this channel yet (F1);
+`tests/test_mcp_server.py` covers it with unit tests. Until then, F4 (f) is not met for MCP.
 
 **Open governance deviation (H003):** constitution 3.0.0 (`.specify/memory/constitution.md`)
 and the `docs/constitution.md` Art. 1.8/2.4 amendments were adopted **without** the ADR that
@@ -29,7 +37,7 @@ replaces them. Until then, F4 (f) is not met for H003.
 ```bash
 uv sync                                                      # behind the local TLS proxy: uv sync --system-certs
 uv run ruff check src/                                       # lint + hexagonal boundaries (TID251/TID252), run first
-uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
+uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004) + MCP adapter + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
 uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below)
 uv run python -X utf8 -m pytest -v -m docker                 # needs Docker + Compose v2; isolated projects, slow (~minutes)
 uv run python -X utf8 -m src.sla_calculator                  # SLA regression: 12 assertions, exits 1 on failure
@@ -40,6 +48,7 @@ uv run python -X utf8 -m src.adapters.inbound.cli create --title "..." --raw-tex
 uv run python -X utf8 -m src.adapters.inbound.cli sla INCIDENT_ID [--reference-time ISO] [--format table|json]
 uv run python -X utf8 -m src.adapters.inbound.cli health [--format table|json]   # real store probe: exit 0 connected / 4 unavailable
 uv run uvicorn src.main:app --host 127.0.0.1 --port 8080     # POST /v1/triage, GET /v1/health (liveness), GET /health (store probe 200/503), GET /api/v1/incidents/summary, POST /api/v1/incidents, GET /api/v1/incidents/{id}/sla (loopback only: no auth)
+uv run python -X utf8 -m src.adapters.inbound.mcp_server     # MCP over stdio: tools triage_incident, create_incident, get_active_incidents_summary, evaluate_incident_sla, check_health
 docker compose up -d --build --wait                          # runtime: db (postgres:16-alpine, volume pgdata, not published) + api on 127.0.0.1:${API_HOST_PORT:-8080}
 docker compose --profile test up -d --wait db-test           # disposable test DB on 127.0.0.1:55432 (tmpfs); then INCIDENTOPS_TEST_POSTGRES_URL=postgresql://incidentops:incidentops@127.0.0.1:55432/incidentops
 uv run python -X utf8 -m src.context_audit --symbol evaluate_sla_status
@@ -48,7 +57,7 @@ uv run python -X utf8 -m src.incident_repository --records 2000 --iterations 2  
 ```
 
 - `DATABASE_URL` selects the store (`src/adapters/outbound/factory.py`, `create_repository`): default (unset or empty) `sqlite:///:memory:`, seeded with demo incidents `INC-2001`…`INC-2008` (reference instant `2026-11-24T09:00:00`); `sqlite:///<path>` opens a file and seeds nothing; `postgresql://…` selects PostgreSQL, which creates its schema and seeds the demo only if `incidents` is empty, on the first successful connection. Any other scheme (including `postgres://`) or a malformed PostgreSQL URL fails at startup (CLI exit `4`, uvicorn refuses to start); the message names the scheme, never the URL. Never print or log `DATABASE_URL`: it carries credentials.
-- Startup differs by channel (ADR-004, FR-019): the HTTP app starts **degraded** (`build_service(require_health=False)`) even if the store is down, and `GET /health` reports it; the CLI keeps fail-fast (`StoreUnavailableError` → exit `4`) except `health`, which prints the `unavailable` body to stdout and exits `4`.
+- Startup differs by channel (ADR-004, FR-019): the HTTP app starts **degraded** (`build_service(require_health=False)`) even if the store is down, and `GET /health` reports it; the MCP server starts degraded too and its `check_health` tool reports it; the CLI keeps fail-fast (`StoreUnavailableError` → exit `4`) except `health`, which prints the `unavailable` body to stdout and exits `4`.
 
 - Always use `-m src.<module>`; files import via `from src...`, so `uv run python src/foo.py` or running from inside `src/` fails. `pyproject.toml` sets `package = false`, so the package is not installed; pytest finds `src` via `[tool.pytest.ini_options] pythonpath = ["."]`.
 - Keep `-X utf8` on this Windows setup: demos print accented Spanish and otherwise die with `UnicodeEncodeError` under the local cp932 code page.
@@ -81,6 +90,12 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
   - Log lines carry only ids, counts, duration and status code, never titles or `raw_text`.
   - `GET /v1/health` is liveness (`LivenessResponse`, never touches the store). `GET /health` (`HealthResponse`) calls `service.check_health()` per request and returns `200 {"status":"ok","database":"connected"}` or `503 {"status":"error","database":"unavailable"}`, outside the common error envelope. Its log records only state changes per `create_app` instance (first result, every failure, each recovery).
 - `src/adapters/inbound/cli.py` — `create_cli(service_factory)` builds a Typer app with five subcommands: `triage` (one report per call in this cut), `summary`, `create`, `sla` and `health` (catches `StoreUnavailableError` → `unavailable` body on stdout, `error [database_unavailable]: …` on stderr, exit `4`). `_build_service` turns factory or config failures into exit `4`. The duplicate warning (`AVISO: …`) is a result, so it goes to stdout.
+- `src/adapters/inbound/mcp_server.py` — `create_mcp_server(service_factory)` builds an `MCPServer` (official SDK v2) with five `@mcp.tool()`s, one per service method:
+  - Each tool returns the same projection as the CLI's `--format json`. Annotate tools `-> dict[str, Any]`: `typing.Dict[...]` makes the SDK wrap structured output in `{"result": …}`, and bare `dict` disables it.
+  - Service exceptions become `ToolError("error [<code>] <field>: <message>")` in `_invoke` (`database_unavailable` for `StoreUnavailableError`, type name only for anything else).
+  - stdout is the JSON-RPC channel: never `print`. Logs go through `logging` (the SDK sends them to stderr) with tool, outcome and duration only.
+  - Tool docstrings are the description the LLM client sees: keep the `Funcionamiento y efectos` / `Args` / `Returns` / `Errors` sections (asserted by `tests/test_mcp_server.py`).
+  - The service is built once per process, so with `sqlite:///:memory:` a `create_incident` is visible to a later call. A bad `DATABASE_URL` exits `4` with a stderr line naming only the scheme.
 - `src/adapters/outbound/`:
   - `clock.py` — `SystemClock`, `FixedClock`.
   - `sqlite_repository.py` — `SQLiteIncidentRepository`:
@@ -101,7 +116,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
   - `null_repository.py` — the H001 triage path and its tests.
   - `demo_incidents.py` — `INC-2001`…`INC-2008`; group key and team derived from each title via `classify_incident` (only `INC-2001` gets `payment-availability`). `classified_demo_incidents()` is the seed for both engines.
   - `factory.py` — `create_repository(DATABASE_URL)`. The `postgresql://` branch imports psycopg lazily (SQLite CLI runs never load the driver) and validates the URL offline with `conninfo_to_dict`.
-- `src/main.py` — composition root: `build_repository(database_url=None, *, require_health=True)` (health check → `StoreUnavailableError`, demo seed for in-memory stores), `build_service(now=None, repository=None, id_generator=None, *, require_health=True)` (defaults to `RandomHexIdGenerator`), `cli`, and a lazy `app` built with `require_health=False` (module `__getattr__`, so CLI runs never import FastAPI).
+- `src/main.py` — composition root: `build_repository(database_url=None, *, require_health=True)` (health check → `StoreUnavailableError`, demo seed for in-memory stores), `build_service(now=None, repository=None, id_generator=None, *, require_health=True)` (defaults to `RandomHexIdGenerator`), `cli`, a lazy `app` built with `require_health=False` (module `__getattr__`, so CLI runs never import FastAPI), and `mcp_server()` (same degraded startup; imports the MCP adapter lazily).
 - Legacy bridges in `src/` (`models.py`, `sla_calculator.py`, `triage_rules.py`, `working_time_calculator.py`, `holidays.py`) only re-export from `src/domain/`. `src/sla_calculator.py` keeps `_run_demo()`; `src/triage_rules.py` keeps `load_reports` and `_run_triage_audit` (they need `json`/`pathlib`). Bridges disappear in a later milestone with its own ADR — never add rules there.
 - `src/incident_repository.py` — benchmark harness only (spec 002 SC-001, spec 004 SC-005). It composes `SQLiteIncidentRepository` (or `create_repository(--database-url)`) + `IncidentService` + `FixedClock`, seeds synthetic incidents via `save_incident`, runs `vacuum_analyze()` on PostgreSQL, and prints the average and p95 with and without a filter. It contains no SQL; persistence lives in `src/adapters/outbound/`.
 - Runtime files: `Dockerfile` (`python:3.12-slim`, `uv` 0.13.8, `uv sync --frozen --no-dev --no-install-project`, non-root UID 10001, `uvicorn … --host 0.0.0.0`), `.dockerignore`, `docker-compose.yml` (`db` with `initdb --locale=C`, `pgdata` volume, `pg_isready`, not published; `api` with `service_healthy`, a Python `/health` healthcheck and loopback-only publish; `db-test` under profile `test`).
