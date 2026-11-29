@@ -12,9 +12,12 @@ name: incidentops
 
 services:
   # Base de datos del runtime: inicializada con intercalación C (paridad de orden con
-  # SQLite, ADR-004), datos en el volumen nombrado y sin publicar en el host (RNF-003).
+  # SQLite, ADR-004), datos en el volumen nombrado. Imagen con la extensión pgvector.
+  # Se publica en el loopback del host (localhost:${DB_HOST_PORT:-5433}; 5433 por defecto
+  # para no chocar con un PostgreSQL local en 5432) para que el servidor MCP local
+  # (`uv run ...`) use la misma base que la API en contenedor, que sigue usando db:5432.
   db:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-incidentops}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-incidentops}
@@ -22,6 +25,8 @@ services:
       POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -36,6 +41,10 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-incidentops}:${POSTGRES_PASSWORD:-incidentops}@db:5432/${POSTGRES_DB:-incidentops}
+      # Se toman del entorno o del archivo .env (no versionado); nunca se escriben aquí.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-}
     depends_on:
       db:
         condition: service_healthy
@@ -55,9 +64,10 @@ services:
     restart: unless-stopped
 
   # Base desechable para las pruebas `postgres` (FR-020): solo con el perfil `test`, datos
-  # en memoria (tmpfs) y publicada únicamente en loopback.
+  # en memoria (tmpfs) y publicada únicamente en loopback. Misma imagen que `db`, para que
+  # los escenarios pgvector de spec 006 (E10–E12) corran sobre ella.
   db-test:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     profiles: ["test"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-incidentops}

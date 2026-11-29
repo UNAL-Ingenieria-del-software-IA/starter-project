@@ -37,8 +37,9 @@ replaces them. Until then, F4 (f) is not met for H003.
 **Open governance deviation (spec 006, semantic duplicates):** `pgvector`,
 `langchain-google-genai` and `langgraph` are in `pyproject.toml` without the ADR that
 Art. 3.2/T5 require; sending incident titles and `raw_text` to Google's embeddings API is an
-unrecorded data-egress decision; and the uncommitted `docker-compose.yml` change of `db` to
-`pgvector/pgvector:pg16` contradicts ADR-004. Spec 006 was written first, but the user
+unrecorded data-egress decision; and `docker-compose.yml` now runs `db` and `db-test` on
+`pgvector/pgvector:pg16` and publishes `db` on loopback, which contradicts ADR-004 (spec 004
+FR-017/RNF-003/RNF-004/E15 were amended to match). Spec 006 was written first, but the user
 decided on 2026-11-29 to implement it without waiting for the ADR (D-G1–D-G3 in
 `specs/006-semantic-duplicate-detection/spec.md`). Until an ADR covers them, F4 (f) is not
 met for spec 006. `langgraph` is not used yet.
@@ -49,7 +50,7 @@ met for spec 006. `langgraph` is not used yet.
 uv sync                                                      # behind the local TLS proxy: uv sync --system-certs
 uv run ruff check src/                                       # lint + hexagonal boundaries (TID251/TID252), run first
 uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
-uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below); spec 006 E10–E12 also need the `vector` extension (INCIDENTOPS_TEST_PGVECTOR_URL, else the postgres URL) — db-test's postgres:16-alpine lacks it
+uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below); spec 006 E10–E12 also need the `vector` extension (INCIDENTOPS_TEST_PGVECTOR_URL, else the postgres URL; db-test has it)
 uv run python -X utf8 -m pytest -v -m docker                 # needs Docker + Compose v2; isolated projects, slow (~minutes)
 uv run python -X utf8 -m src.sla_calculator                  # SLA regression: 12 assertions, exits 1 on failure
 uv run python -X utf8 -m src.triage_rules                    # graded triage audit over data/sample_incidents.json (output must not change)
@@ -60,7 +61,7 @@ uv run python -X utf8 -m src.adapters.inbound.cli sla INCIDENT_ID [--reference-t
 uv run python -X utf8 -m src.adapters.inbound.cli health [--format table|json]   # real store probe: exit 0 connected / 4 unavailable
 uv run uvicorn src.main:app --host 127.0.0.1 --port 8080     # POST /v1/triage, GET /v1/health (liveness), GET /health (store probe 200/503), GET /api/v1/incidents/summary, POST /api/v1/incidents, GET /api/v1/incidents/{id}/sla (loopback only: no auth)
 uv run python -X utf8 -m src.adapters.inbound.mcp_server     # MCP over stdio: tools triage_incident, create_incident, get_active_incidents_summary, evaluate_incident_sla, check_health
-docker compose up -d --build --wait                          # runtime: db (postgres:16-alpine, volume pgdata, not published) + api on 127.0.0.1:${API_HOST_PORT:-8080}
+docker compose up -d --build --wait                          # runtime: db (pgvector/pgvector:pg16, volume pgdata, loopback 127.0.0.1:${DB_HOST_PORT:-5433}) + api on 127.0.0.1:${API_HOST_PORT:-8080}
 docker compose --profile test up -d --wait db-test           # disposable test DB on 127.0.0.1:55432 (tmpfs); then INCIDENTOPS_TEST_POSTGRES_URL=postgresql://incidentops:incidentops@127.0.0.1:55432/incidentops
 uv run python -X utf8 -m src.context_audit --symbol evaluate_sla_status
 uv run python -X utf8 -m src.context_audit --compare-formats
@@ -143,7 +144,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
 - `src/main.py` — composition root: `build_repository(database_url=None, *, require_health=True)` (health check → `StoreUnavailableError`, demo seed for in-memory stores), `build_service(now=None, repository=None, id_generator=None, *, require_health=True)` (defaults to `RandomHexIdGenerator`), `cli`, a lazy `app` built with `require_health=False` (module `__getattr__`, so CLI runs never import FastAPI), and `mcp_server()` (same degraded startup; imports the MCP adapter lazily).
 - Legacy bridges in `src/` (`models.py`, `sla_calculator.py`, `triage_rules.py`, `working_time_calculator.py`, `holidays.py`) only re-export from `src/domain/`. `src/sla_calculator.py` keeps `_run_demo()`; `src/triage_rules.py` keeps `load_reports` and `_run_triage_audit` (they need `json`/`pathlib`). Bridges disappear in a later milestone with its own ADR — never add rules there.
 - `src/incident_repository.py` — benchmark harness only (spec 002 SC-001, spec 004 SC-005). It composes `SQLiteIncidentRepository` (or `create_repository(--database-url)`) + `IncidentService` + `FixedClock`, seeds synthetic incidents via `save_incident`, runs `vacuum_analyze()` on PostgreSQL, and prints the average and p95 with and without a filter. It contains no SQL; persistence lives in `src/adapters/outbound/`.
-- Runtime files: `Dockerfile` (`python:3.12-slim`, `uv` 0.13.8, `uv sync --frozen --no-dev --no-install-project`, non-root UID 10001, `uvicorn … --host 0.0.0.0`), `.dockerignore`, `docker-compose.yml` (`db` with `initdb --locale=C`, `pgdata` volume, `pg_isready`, not published; `api` with `service_healthy`, a Python `/health` healthcheck and loopback-only publish; `db-test` under profile `test`).
+- Runtime files: `Dockerfile` (`python:3.12-slim`, `uv` 0.13.8, `uv sync --frozen --no-dev --no-install-project`, non-root UID 10001, `uvicorn … --host 0.0.0.0`), `.dockerignore`, `docker-compose.yml` (`db` with `initdb --locale=C`, `pgdata` volume, `pg_isready`, image `pgvector/pgvector:pg16`, published on loopback `${DB_HOST_PORT:-5433}` so the local MCP server can share it; `api` with `service_healthy`, a Python `/health` healthcheck and loopback-only publish; `db-test` under profile `test`, same image). Docker tests give each isolated project free `API_HOST_PORT`/`DB_HOST_PORT`, so they coexist with a running runtime.
 - `src/context_audit.py` — AST-based LSP emulation plus `tiktoken` token counting (scans `src/` recursively).
 
 ## Gotchas

@@ -22,7 +22,6 @@ import inspect
 import json
 import logging
 import os
-import re
 import socket
 import subprocess
 import time
@@ -732,11 +731,13 @@ def test_compose_estructura():
     compose = _read("docker-compose.yml")
     db, api, db_test = (_service_block(compose, name) for name in ("db", "api", "db-test"))
 
-    assert "image: postgres:16-alpine" in db and "image: postgres:16-alpine" in db_test
+    # Imagen con la extensión pgvector en ambas bases (spec 006, enmienda de FR-017/RNF-004).
+    assert "image: pgvector/pgvector:pg16" in db and "image: pgvector/pgvector:pg16" in db_test
     assert "pg_isready" in db and "pg_isready" in db_test
     assert "--locale=C" in db and "--locale=C" in db_test
     assert "pgdata:/var/lib/postgresql/data" in db and "\nvolumes:\n  pgdata:" in compose
-    assert "ports:" not in db, "la base del runtime no se publica en el host"
+    # La base del runtime solo se publica en el loopback del host (enmienda de RNF-003).
+    assert '- "127.0.0.1:${DB_HOST_PORT:-5433}:5432"' in db
     assert "restart: unless-stopped" in db and "restart: unless-stopped" in api
 
     assert "condition: service_healthy" in api
@@ -780,7 +781,9 @@ class ComposeProject:
     def __init__(self) -> None:
         self.name = f"incidentops-t{uuid.uuid4().hex[:8]}"
         self.port = _free_port()
-        self.env = {**os.environ, "API_HOST_PORT": str(self.port)}
+        # Puertos libres propios: no chocan con un runtime en marcha ni con otro proyecto.
+        self.db_port = _free_port()
+        self.env = {**os.environ, "API_HOST_PORT": str(self.port), "DB_HOST_PORT": str(self.db_port)}
         self.env.pop("DATABASE_URL", None)
 
     def compose(self, *args: str, check: bool = True, timeout: int = 600) -> subprocess.CompletedProcess:
@@ -857,9 +860,8 @@ def test_compose_config_valida(compose_project: ComposeProject):
     services = config["services"]
     assert set(services) == {"db", "api", "db-test"}
     assert services["db-test"]["profiles"] == ["test"]
-    assert "ports" not in services["db"]
     assert services["api"]["depends_on"]["db"]["condition"] == "service_healthy"
-    for name in ("api", "db-test"):
+    for name in ("api", "db", "db-test"):
         assert all(port["host_ip"] == "127.0.0.1" for port in services[name]["ports"])
     assert "pgdata" in config["volumes"]
 
@@ -929,16 +931,15 @@ def test_bdd_e15_exposicion_minima(compose_project: ComposeProject):
     """
     Given el runtime en marcha
     When  se consultan los puertos publicados
-    Then  api solo escucha en el loopback del host y db no está publicada
+    Then  api y db solo escuchan en el loopback del host (enmienda de RNF-003)
     """
     compose_project.compose("up", "-d", "--build", "--wait")
     api_port = compose_project.compose("port", "api", "8080").stdout.strip()
     assert api_port == f"127.0.0.1:{compose_project.port}"
-    # Según la versión de Compose, un puerto sin publicar sale con error o imprime
-    # `invalid IP:0` con código 0; en ningún caso es una dirección `<ip>:<puerto>` válida.
-    db_port = compose_project.compose("port", "db", "5432", check=False)
-    assert db_port.returncode != 0 or not re.fullmatch(r"[\d.:\[\]a-f]+:[1-9]\d*", db_port.stdout.strip())
-    assert compose_project.inspect("db", "{{json .HostConfig.PortBindings}}") in {"{}", "null"}
+    db_port = compose_project.compose("port", "db", "5432").stdout.strip()
+    assert db_port == f"127.0.0.1:{compose_project.db_port}"
+    bindings = json.loads(compose_project.inspect("db", "{{json .HostConfig.PortBindings}}"))
+    assert [binding["HostIp"] for binding in bindings["5432/tcp"]] == ["127.0.0.1"]
 
 
 @pytest.mark.docker

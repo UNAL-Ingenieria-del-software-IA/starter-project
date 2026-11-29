@@ -198,8 +198,8 @@ Pruebas de requisito sin escenario:
 | `test_rnf005_sqlite_no_carga_pgvector_ni_langchain` | RNF-005 |
 
 E10–E12 leen `INCIDENTOPS_TEST_PGVECTOR_URL` o, si no está, `INCIDENTOPS_TEST_POSTGRES_URL`.
-La base debe tener disponible la extensión `vector`: el servicio `db-test` de
-`docker-compose.yml` usa `postgres:16-alpine`, que no la trae.
+La base debe tener disponible la extensión `vector`; el servicio `db-test` de
+`docker-compose.yml` usa `pgvector/pgvector:pg16`, que la trae.
 
 ### Casos borde
 
@@ -397,8 +397,10 @@ deberán incluir los dos campos (`[]` y `"disabled"` sobre el almacén de demost
 - **D-G2**: enviar títulos y `raw_text` de incidentes a la API de Google es una salida de
   datos a un tercero. Debe aceptarse explícitamente en un ADR (o en el mismo de D-G1),
   incluida la política de qué pasa con datos sensibles en el texto.
-- **D-G3**: `docker-compose.yml` cambió la imagen `db` de `postgres:16-alpine` (fijada por
-  ADR-004) a `pgvector/pgvector:pg16`. Requiere un ADR que reemplace parcialmente ADR-004.
+- **D-G3**: `docker-compose.yml` cambió la imagen de `db` y `db-test` de `postgres:16-alpine`
+  (fijada por ADR-004) a `pgvector/pgvector:pg16` y publica `db` en loopback. Spec 004
+  (FR-017, RNF-003, RNF-004, E15) quedó enmendada, pero hace falta un ADR que reemplace
+  parcialmente ADR-004.
 
 La implementación se hizo con D-G1 a D-G3 abiertas, por decisión del usuario del
 2026-11-29. Mientras sigan abiertas, el criterio F4 (f) no se cumple para esta

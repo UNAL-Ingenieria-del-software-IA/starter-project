@@ -263,7 +263,9 @@ terminar. Sin Docker se omiten de forma visible.
   - **Given** la composición en marcha,
   - **When** se intenta conectar desde el host,
   - **Then** la API responde solo en la interfaz de loopback del host (`127.0.0.1:8080`),
-  - **And** el puerto de la base no está publicado en el host.
+  - **And** el puerto de la base solo está publicado en el loopback del host
+    (`127.0.0.1:${DB_HOST_PORT:-5433}`). *Enmienda 2026-11-29: antes «no está publicado»;
+    ver la nota de enmienda en RNF-003.*
 
 - **E16 — Imagen limpia**
   - **Given** la imagen de la aplicación construida desde el repositorio,
@@ -426,7 +428,8 @@ terminar. Sin Docker se omiten de forma visible.
 - **FR-017**: El repositorio DEBE incluir una definición de composición cuyo arranque por
   defecto levante exactamente dos servicios (el servicio de pruebas de FR-020 queda fuera):
   - **`db`**:
-    - imagen `postgres:16-alpine`;
+    - imagen `pgvector/pgvector:pg16` (*enmienda 2026-11-29*: antes `postgres:16-alpine`; la
+      extensión `vector` la necesita spec 006);
     - volumen nombrado persistente para los datos;
     - base inicializada con intercalación `C` (Constitución 2.6);
     - chequeo de salud con `pg_isready`;
@@ -457,12 +460,16 @@ terminar. Sin Docker se omiten de forma visible.
   - Ninguna respuesta, salida de la CLI, registro ni mensaje de error DEBE incluir
     `DATABASE_URL` ni sus partes (usuario, contraseña, host, puerto, nombre de la base).
     Solo puede aparecer el esquema.
-  - La API se publica solo en loopback del host y la base no se publica.
+  - La API y la base se publican solo en loopback del host.
+  - *Enmienda 2026-11-29 (decisión del usuario, sin ADR):* la base se publica en
+    `127.0.0.1:${DB_HOST_PORT:-5433}` para que el servidor MCP local use la misma base que
+    la API en contenedor. Con las credenciales de desarrollo por defecto, cualquier proceso
+    local puede conectarse a ella; antes ese riesgo lo acotaba no publicarla.
   - La imagen no contiene secretos y el proceso no corre como `root`.
   - La autenticación sigue fuera de alcance; esta exposición mínima es su mitigación.
 - **RNF-004 — Reproducibilidad**:
   - Las versiones de las imágenes base DEBEN estar fijadas: `python:3.12-slim` y
-    `postgres:16-alpine`.
+    `pgvector/pgvector:pg16` (*enmienda 2026-11-29*: antes `postgres:16-alpine`).
   - Las dependencias de Python se instalan exclusivamente desde el archivo de bloqueo.
   - Dos construcciones desde el mismo commit producen el mismo conjunto de paquetes
     instalados.
@@ -593,7 +600,8 @@ Las demás rutas, subcomandos, cuerpos y códigos de las specs 001–003 no camb
 - `psycopg[binary]` publica ruedas precompiladas para la plataforma de la imagen, así que la
   construcción no necesita compilador ni `libpq` del sistema.
 - Las credenciales por defecto de la composición son solo de desarrollo local. Su riesgo se
-  acota porque la base no se publica en el host y la API solo escucha en loopback.
+  acota porque la base y la API solo escuchan en loopback (desde la enmienda de RNF-003,
+  la base también se publica allí).
 - El intervalo y los reintentos del chequeo de salud los fija el plan, siempre dentro del
   límite de 60 segundos de RNF-008.
 - Detrás del proxy TLS local, la construcción de la imagen puede necesitar los certificados
