@@ -2,6 +2,10 @@
 # Ruff usa el archivo más cercano: `extend` hereda `select` de la raíz y esta tabla
 # `banned-api` reemplaza (no se suma a) la del padre, por eso está completa.
 # `src.main` no se prohíbe: `cli.py` lo importa dentro de `if __name__ == "__main__"`.
+# Los adaptadores concretos de salida de esta semana se listan aparte para dejar explícito
+# el contrato, pero el prefijo `src.adapters.outbound` ya los bloquea (y bloquea también a
+# cualquier adaptador futuro). Cuando coinciden varias entradas, Ruff elige el mensaje de
+# forma arbitraria, no el más específico: la prohibición vale siempre, el texto puede variar.
 extend = "../../../pyproject.toml"
 
 [lint.flake8-tidy-imports]
@@ -15,3 +19,10 @@ ban-relative-imports = "parents"
 "src.domain.triage_rules".msg = "Art. 2.4: un canal no replica el triaje; usa IncidentService."
 "src.domain.working_time_calculator".msg = "Art. 2.4: un canal no calcula tiempo hábil; usa IncidentService."
 "src.domain.holidays".msg = "Art. 2.4: un canal no calcula festivos; usa IncidentService."
+"langgraph".msg = "Art. 2.4: un canal no invoca agentes ni grafos; usa IncidentService."
+"langchain_core".msg = "Art. 2.4: un canal no invoca el LLM; usa IncidentService."
+"langchain_google_genai".msg = "Art. 2.4: un canal no invoca proveedores de LLM; usa IncidentService."
+"pgvector".msg = "Art. 2.4: un canal no accede a persistencia vectorial; usa el puerto."
+"src.adapters.outbound.pgvector_semantic_store".msg = "Art. 2.8: solo src/main.py compone adaptadores; el canal recibe IncidentService."
+"src.adapters.outbound.langgraph_duplicate_detector".msg = "Art. 2.8: solo src/main.py compone adaptadores; el canal recibe IncidentService."
+"src.adapters.outbound.langgraph_triage_agent".msg = "Art. 2.8: solo src/main.py compone adaptadores; el canal recibe IncidentService."
