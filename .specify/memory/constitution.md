@@ -9,16 +9,24 @@ los equipos, los estados y la clave de duplicados viven **solo** en `src/domain/
 Los módulos canónicos son `models.py`, `triage_rules.py`, `sla_calculator.py`,
 `working_time_calculator.py` y `holidays.py`. Ningún caso de uso, adaptador, DTO,
 esquema, fixture o prueba DEBE reimplementar, aproximar ni sobrescribir esos valores.
+La única excepción son los clasificadores con IA del Principio VI. Pueden proponer un
+resultado de triaje, pero no definen reglas ni vocabulario. Su salida se expresa siempre con
+los tipos y conjuntos cerrados del dominio.
 
 **1.2 Pureza.** `src/domain/` NO DEBE importar `sqlite3`, `psycopg`, `argparse`, `json`,
-`pathlib`, `os`, HTTP, MCP, frameworks (`fastapi`, `pydantic`, `typer`, `uvicorn`), clientes de
-canal ni variables de entorno. Recibe `datetime` como parámetro, no llama a
-`datetime.now()`, `datetime.today()` ni `datetime.utcnow()`, no imprime y devuelve
-valores inmutables.
+`pathlib`, `os`, HTTP, frameworks (`fastapi`, `pydantic`, `typer`, `uvicorn`), clientes de
+canal ni variables de entorno. Tampoco DEBE importar SDKs de LLM (`langchain_core`,
+`langchain_google_genai` ni equivalentes), `langgraph` ni el SDK de MCP (`mcp`). Recibe
+`datetime` como parámetro, no llama a `datetime.now()`, `datetime.today()` ni
+`datetime.utcnow()`, no hace E/S de red, no imprime y devuelve valores inmutables.
 
-**1.3 Determinismo.** Misma entrada + mismo `reference_time` ⇒ mismo resultado, en
-cualquier canal, proceso o ejecución. El tiempo se inyecta explícitamente o vía
-`ClockPort`; el núcleo nunca lee el reloj.
+**1.3 Determinismo del núcleo y de la línea base.** `src/domain/` es 100 % determinista:
+misma entrada + mismo `reference_time` ⇒ mismo resultado, en cualquier canal, proceso o
+ejecución. La misma garantía rige para todo servicio compuesto con el clasificador de
+reglas. Un clasificador con IA compuesto (Principio VI) no está obligado a ser
+determinista. Su no determinismo DEBE quedar confinado a su adaptador y nunca alcanza la
+política SLA, el calendario, los estados ni la clave de duplicados. El tiempo se inyecta
+explícitamente o vía `ClockPort`; el núcleo nunca lee el reloj.
 
 **1.4 Severidad por impacto, nunca por urgencia.** «urgente», «hoy» y «ASAP» se
 registran como trampas léxicas y se documentan en el análisis; jamás cambian la
@@ -71,6 +79,12 @@ cambio la regresión `_run_demo`, la auditoría de `data/sample_incidents.json` 
 escenarios BDD afectados. Cambiar `data/sample_incidents.json` cambia clasificaciones
 graduadas y exige enmienda de especificación.
 
+**1.13 Línea base determinista.** El pipeline de reglas del Principio 1.5, expuesto por
+`classify_incident_report` (y `classify_incident`), es la línea base de triaje y el
+respaldo obligatorio de todo clasificador con IA (ADR-007). DEBE seguir funcionando sin
+red, sin credenciales y sin cuota de proveedor. No puede eliminarse ni hacerse depender
+de un clasificador con IA. Los oráculos del Principio V.5 se ejecutan siempre contra él.
+
 **Rationale:** el resultado de triaje y SLA está graduado y es comparable entre
 canales; una segunda fuente de verdad o una lectura implícita del reloj rompe la
 reproducibilidad que sostiene la evaluación y la paridad REST/CLI/MCP.
@@ -104,7 +118,8 @@ registro en la raíz de composición. Un canal nuevo no reabre el núcleo ni mod
 contratos de dominio.
 
 **2.6 Adaptadores secundarios.** `src/adapters/outbound/` implementa los puertos
-secundarios. La persistencia es dual (ADR-004): un adaptador SQLite sobre `sqlite3` de
+secundarios. Es también la única capa que aloja clasificadores con IA y clientes de
+proveedores de modelos (Principio VI). La persistencia es dual (ADR-004): un adaptador SQLite sobre `sqlite3` de
 la librería estándar y un adaptador PostgreSQL sobre `psycopg[binary]`. Ambos DEBEN:
 
 - implementar el mismo `IncidentRepositoryPort` con la misma semántica en cada método;
@@ -123,8 +138,10 @@ DDL, el SQL y el mapeo fila ↔ entidad de cada motor viven solo en su adaptador
 tercer motor exige un ADR aceptado nuevo.
 
 **2.7 Paridad de canales.** REST, CLI y el futuro MCP DEBEN producir la misma
-clasificación para el mismo reporte. La paridad se verifica con una suite de contrato
-compartida, no replicando lógica.
+clasificación para el mismo reporte dentro de una misma composición. Todos invocan el
+mismo `IncidentService` con el mismo `TriageClassifierPort`, y ningún canal elige ni
+sustituye el clasificador. La paridad se verifica con una suite de contrato compartida,
+no replicando lógica.
 
 **Rationale:** el roadmap ya compromete al menos dos canales y dos motores sobre el
 mismo núcleo graduado. Hexagonal convierte esos requisitos en fronteras de importación
@@ -142,7 +159,10 @@ obtiene un incidente por identificador, guarda un incidente (con reemplazo para 
 siembra; sin reemplazo para la creación, que rechaza un identificador existente) y
 localiza los abiertos con la misma clave de grupo de duplicados.
 `IncidentIdGeneratorPort` suministra identificadores `INC-<HEX8>`, para que el núcleo
-no genere aleatoriedad (Principio 1.3). Añadir un método
+no genere aleatoriedad (Principio 1.3). `TriageClassifierPort` (ADR-007) recibe un
+reporte y su instante y devuelve un `TriageResult` del dominio. Lo satisfacen el
+clasificador de reglas del dominio (por tipado estructural, sin importar `application`)
+y los clasificadores con IA del Principio VI. Añadir un método
 a un puerto obliga a todos los adaptadores y exige justificación en el ADR o
 especificación correspondiente.
 
@@ -251,6 +271,47 @@ Constitución.
 **Rationale:** el proyecto es un repositorio docente con resultados graduados; la
 verificación debe ser reproducible y no negociable en cada entrega.
 
+### VI. Clasificación con IA tras puerto y con respaldo determinista
+
+**6.1 Ubicación.** Todo clasificador de triaje que use un modelo de lenguaje, un grafo de
+agentes (LangGraph) o cualquier proveedor de IA DEBE residir en `src/adapters/outbound/`
+e implementar `TriageClassifierPort`. `src/domain/` y `src/application/` no conocen el
+proveedor, el modelo ni el grafo. Ningún adaptador primario (REST, CLI, MCP) invoca un
+clasificador con IA directamente: lo consume a través de `IncidentService`.
+
+**6.2 Respaldo determinista garantizado.** Todo clasificador con IA DEBE recibir el
+clasificador de reglas del Principio 1.13 como respaldo. Debe devolver su resultado ante
+cualquier falla: sin red, sin credenciales, cuota agotada, tiempo de espera excedido o
+respuesta inválida o fuera del vocabulario del dominio. Una falla del proveedor nunca
+deja un reporte sin severidad ni se propaga como error al canal.
+
+**6.3 Vocabulario cerrado.** La salida de un clasificador con IA DEBE proyectarse sobre
+los tipos del dominio (`TriageResult`, severidades, equipos del Principio 1.9,
+componentes y claves de grupo del Principio 1.11). Una salida que no encaje se descarta
+a favor del respaldo. La severidad sigue decidiéndose por impacto (Principio 1.4).
+
+**6.4 Composición.** Solo la raíz de composición decide qué implementación de
+`TriageClassifierPort` recibe el servicio y con qué respaldo. Sin la configuración del
+proveedor, el servicio DEBE recibir el clasificador de reglas y comportarse como la
+línea base. Un clasificador con IA puede reutilizar otros puertos de `application` (por
+ejemplo `IncidentSemanticSearchPort`) para obtener contexto, nunca un adaptador concreto.
+
+**6.5 Pruebas 100 % offline.** Toda prueba automatizada de un clasificador con IA, y de
+cualquier caso de uso compuesto con él, DEBE ejecutarse sin red ni credenciales reales.
+Inyecta dobles de prueba del modelo o del grafo, deterministas. Ninguna prueba de
+`uv run pytest -v` DEBE llamar a un proveedor real. Las pruebas DEBEN cubrir al menos el
+camino del respaldo (proveedor no disponible y respuesta inválida) y la paridad de
+canales con el doble compuesto.
+
+**6.6 Privacidad.** Los clasificadores con IA no registran títulos, `raw_text` ni
+credenciales; sus registros contienen solo identificadores, estrategia, resultado y
+duración. La clave del proveedor nunca se imprime ni se registra.
+
+**Rationale:** las reglas fallan ante paráfrasis y descripciones de seguridad en
+lenguaje de negocio, pero son la única garantía de disponibilidad y reproducibilidad. El
+puerto añade comprensión semántica sin introducir red ni dependencias en el núcleo, y el
+respaldo conserva el comportamiento graduado cuando el proveedor no está.
+
 ## Restricciones tecnológicas
 
 **T1 Runtime.** Python >=3.10 gestionado con `uv`; `uv sync` DEBE ser reproducible.
@@ -273,8 +334,10 @@ exige su propio ADR (T5).
 
 **T4 Confinamiento.** FastAPI, Pydantic, Typer, Uvicorn, httpx y pytest se confinan a
 `src/adapters/inbound/` y `tests/`. `psycopg` se confina a `src/adapters/outbound/` y a
-`tests/`. Ningún artículo de esta Constitución autoriza a `domain/` o `application/` a
-importarlos.
+`tests/`. Los SDKs de LLM y `langgraph` se confinan a `src/adapters/outbound/` y a
+`tests/`; el SDK de MCP, a `src/adapters/inbound/`. Ningún artículo de esta Constitución
+autoriza a `domain/` o `application/` a importarlos. Este confinamiento no autoriza
+dependencias nuevas: rige T5.
 
 **T5 Dependencias nuevas.** Toda dependencia fuera de T2 exige ADR aceptado que
 justifique la necesidad, el coste y el confinamiento. La excepción histórica que
@@ -336,9 +399,10 @@ a stderr.
 
 **F4 Criterio de terminado.** Un cambio está terminado solo si: (a) `uv run ruff check
 src/` pasa; (b) `uv run pytest -v` pasa; (c) los oráculos de dominio del Principio V.5
-pasan; (d) no existe lógica de triaje, SLA o duplicados fuera de `domain/`; (e) REST y
-CLI producen la misma clasificación; (f) ADR, especificación y documentación están
-actualizados.
+pasan; (d) no existe lógica de triaje, SLA o duplicados fuera de `domain/`, salvo los
+clasificadores con IA que cumplen el Principio VI; (e) REST, CLI y MCP producen la misma
+clasificación dentro de una misma composición; (f) ADR, especificación y documentación
+están actualizados.
 
 **F5 Trazabilidad.** `AGENTS.md` es la guía operativa de comandos y mapa de código;
 esta Constitución manda en lo normativo. Los ADR no se reescriben: se reemplazan.
@@ -360,7 +424,7 @@ impacto revisado y retirado antes de confirmar; (5) ejecución de
 `MINOR` para principios o secciones nuevas, o guía ampliada materialmente;
 `PATCH` para aclaraciones, correcciones de redacción o refinamientos no semánticos.
 
-**Revisión de cumplimiento.** Toda revisión DEBE verificar los Principios I–V y las
+**Revisión de cumplimiento.** Toda revisión DEBE verificar los Principios I–VI y las
 restricciones T1–T7. Un cambio que los incumpla no se integra. La complejidad añadida
 DEBE justificarse frente a la alternativa más simple.
 
@@ -390,4 +454,4 @@ edita; sus filas sobre `find_open_duplicates` y el catálogo de puertos quedan
 desplazadas por esta Constitución hasta que un ADR las reemplace. Mientras ese ADR no
 exista, el criterio F4 (f) no se cumple para H003.
 
-**Version**: 3.2.0 | **Ratified**: 2026-11-23 | **Last Amended**: 2026-11-24
+**Version**: 4.0.0 | **Ratified**: 2026-11-23 | **Last Amended**: 2026-11-30
