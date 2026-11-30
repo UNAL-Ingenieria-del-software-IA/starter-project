@@ -16,6 +16,7 @@ from dataclasses import replace
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from src.application.ports import (
+    SNIPPET_MAX_LENGTH,
     IncidentIdConflictError,
     SemanticSearchUnavailableError,
     SimilarIncidentMatch,
@@ -168,8 +169,12 @@ class InMemorySemanticSearch:
         self._embeddings = embeddings or FakeEmbeddings()
         self._rows: Dict[str, Tuple[str, str, str, str, List[float]]] = {}
         self._lock = threading.Lock()
+        # Cuenta llamadas por método (spec 007 E10 y E14).
+        self.index_calls = 0
+        self.search_calls = 0
 
     def index_incident(self, incident_id: str, title: str, raw_text: str, component: str, status: str) -> None:
+        self.index_calls += 1
         if not title.strip() and not raw_text.strip():
             raise ValueError("No se puede indexar un incidente sin título ni texto.")
         vector = self._embeddings.embed_documents([semantic_text(title, raw_text)])[0]
@@ -184,18 +189,23 @@ class InMemorySemanticSearch:
         exclude_incident_id: Optional[str] = None,
         min_similarity: float = 0.45,
     ) -> List[SimilarIncidentMatch]:
+        self.search_calls += 1
         validate_search_arguments(query_text, limit, min_similarity)
         query = self._embeddings.embed_query(query_text)
         with self._lock:
             rows = list(self._rows.items())
         matches = []
-        for incident_id, (title, _raw, component, status, vector) in rows:
+        for incident_id, (title, raw_text, component, status, vector) in rows:
             if incident_id == exclude_incident_id or (only_open and status not in ACTIVE_STATUSES):
                 continue
             score = _cosine(query, vector)
             # Como en SQL: el umbral se compara con la similitud sin redondear.
             if score >= min_similarity:
-                matches.append(SimilarIncidentMatch(incident_id, title, component, status, round(score, 4)))
+                matches.append(
+                    SimilarIncidentMatch(
+                        incident_id, title, component, status, round(score, 4), raw_text[:SNIPPET_MAX_LENGTH]
+                    )
+                )
         return sort_matches(matches)[:limit]
 
 

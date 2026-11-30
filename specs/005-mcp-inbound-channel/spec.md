@@ -161,7 +161,7 @@ no usa red ni puertos.
   - **When** un cliente lo inicializa, lista sus herramientas y llama a
     `get_active_incidents_summary`, `evaluate_incident_sla` con `INC-9999` y `check_health`,
   - **Then** cada línea de stdout es un mensaje JSON-RPC 2.0,
-  - **And** las cinco herramientas aparecen en orden, el resumen tiene incidentes activos, la
+  - **And** las seis herramientas (cinco desde la enmienda de spec 007) aparecen en orden, el resumen tiene incidentes activos, la
     auditoría de `INC-9999` es un error y la sonda responde `connected`.
 
 - **E10 — Una configuración inválida impide arrancar sin exponer credenciales**
@@ -193,7 +193,7 @@ anotaciones.
   - **Given** el servidor MCP,
   - **When** un cliente lista sus herramientas,
   - **Then** `create_incident` declara que modifica estado,
-  - **And** las otras cuatro se declaran de solo lectura.
+  - **And** las demás (`search_similar_incidents` incluida, spec 007) se declaran de solo lectura.
 
 ### Trazabilidad de escenarios
 
@@ -246,13 +246,15 @@ Pruebas de requisito sin escenario (mismo archivo):
 
 - **FR-001**: El canal MCP DEBE arrancar con
   `uv run python -X utf8 -m src.adapters.inbound.mcp_server` y hablar MCP sobre stdio.
-- **FR-002**: El canal DEBE exponer exactamente cinco herramientas, con estos nombres y
-  parámetros:
+- **FR-002**: El canal DEBE exponer exactamente seis herramientas (enmienda de spec 007
+  FR-013, 2026-11-29; antes eran cinco), con estos nombres y parámetros:
   - `triage_incident(incident_id: str, raw_text: str)`;
   - `create_incident(title: str, raw_text: str, incident_id: str | None = None, created_at: str | None = None)`;
   - `get_active_incidents_summary(component: str | None = None, reference_time: str | None = None)`;
   - `evaluate_incident_sla(incident_id: str, reference_time: str | None = None)`;
-  - `check_health()`.
+  - `check_health()`;
+  - `search_similar_incidents(query: str, limit: int = 5, only_open: bool = True)` (spec 007,
+    solo canal MCP).
 - **FR-003**: Cada herramienta DEBE delegar en un único caso de uso compartido y devolver
   la misma proyección de contrato que REST y CLI. El canal no reimplementa triaje, SLA ni
   duplicados (Art. 2.4, 2.7).

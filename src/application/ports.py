@@ -122,12 +122,24 @@ class SemanticSearchUnavailableError(RuntimeError):
         super().__init__(message)
 
 
+class SemanticSearchDisabledError(SemanticSearchUnavailableError):
+    """La búsqueda semántica no está configurada en este proceso (spec 007 FR-011)."""
+
+    def __init__(self, message: str = "La búsqueda semántica no está configurada.") -> None:
+        super().__init__(message)
+
+
+# Longitud máxima del extracto de `raw_text` en cada coincidencia (spec 007 FR-012).
+SNIPPET_MAX_LENGTH = 160
+
+
 @dataclass(frozen=True)
 class SimilarIncidentMatch:
-    """Un incidente indexado parecido al texto consultado (spec 006).
+    """Un incidente indexado parecido al texto consultado (spec 006, spec 007 FR-012).
 
     `similarity_score` es `1 - distancia coseno` redondeado a 4 decimales, en `[-1, 1]`.
-    No lleva `raw_text`: el resultado expone lo mínimo.
+    No lleva el `raw_text` completo: `snippet` es su prefijo de como máximo
+    `SNIPPET_MAX_LENGTH` caracteres, y solo lo publica `search_similar_incidents`.
     """
 
     incident_id: str
@@ -135,6 +147,7 @@ class SimilarIncidentMatch:
     component: str
     status: IncidentStatus
     similarity_score: float
+    snippet: str = ""
 
 
 @dataclass(frozen=True)

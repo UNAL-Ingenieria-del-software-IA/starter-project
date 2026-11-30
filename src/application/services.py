@@ -13,6 +13,7 @@ salen solo de `classify_incident`, y minutos, incumplimiento y escalamiento solo
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +25,8 @@ from src.application.ports import (
     IncidentIdConflictError,
     IncidentIdGeneratorPort,
     IncidentRepositoryPort,
+    IncidentSemanticSearchPort,
+    SemanticSearchDisabledError,
     SemanticSearchState,
     SimilarIncidentMatch,
 )
@@ -48,6 +51,11 @@ _CLIENT_ID_PATTERN = re.compile(r"INC-[A-Za-z0-9-]{1,32}")
 _GENERATED_ID_ATTEMPTS = 5
 # Los estados válidos se toman del dominio (Art. 1.10), no se redefinen aquí.
 _VALID_STATUSES = frozenset(get_args(IncidentStatus))
+# Búsqueda por similitud (spec 007 FR-011): mismos límites que el puerto (spec 006 FR-005).
+SIMILAR_SEARCH_LIMIT_MAX = 50
+SIMILAR_SEARCH_MIN_SIMILARITY = 0.50
+
+_semantic_log = logging.getLogger("incidentops.semantic")
 
 
 class ValidationError(Exception):
@@ -97,6 +105,15 @@ class ActiveIncidentsSummary:
     @property
     def breached_count(self) -> int:
         return sum(1 for view in self.incidents if view.is_breached)
+
+
+@dataclass(frozen=True)
+class SimilarIncidentsResult:
+    """Resultado de `search_similar_incidents` (spec 007 FR-011)."""
+
+    limit: int
+    only_open: bool
+    matches: Tuple[SimilarIncidentMatch, ...]
 
 
 class IncidentNotFoundError(Exception):
@@ -188,12 +205,17 @@ class IncidentService:
         repository: IncidentRepositoryPort,
         id_generator: Optional[IncidentIdGeneratorPort] = None,
         duplicate_detector: Optional[DuplicateDetectorPort] = None,
+        *,
+        semantic_store: Optional[IncidentSemanticSearchPort] = None,
     ) -> None:
         self._clock = clock
         self._repository = repository
         self._id_generator = id_generator
         # Sin detector, solo la señal exacta de spec 003 (búsqueda semántica `disabled`).
         self._duplicate_detector = duplicate_detector
+        # Con índice semántico, el servicio indexa cada creación y busca por similitud
+        # (spec 007 FR-009, FR-011). El detector compuesto con él no indexa por su cuenta.
+        self._semantic_store = semantic_store
 
     def check_health(self) -> bool:
         """`True` si el almacén responde a una consulta real (spec 004 FR-001–FR-004).
@@ -297,7 +319,9 @@ class IncidentService:
         3. Clasifica el texto con el triaje canónico de un solo reporte (FR-003, FR-023).
         4. Guarda sin reemplazar (`add_incident`); un identificador generado que choca se
            regenera, uno enviado por el cliente propaga el conflicto (409).
-        5. Después de guardar, busca abiertos con la misma clave (FR-007, FR-011) y, si hay
+        5. Si hay índice semántico, indexa el incidente guardado; un fallo se registra en el
+           log y no aborta el registro (spec 007 FR-009).
+        6. Después de guardar, busca abiertos con la misma clave (FR-007, FR-011) y, si hay
            detector, posibles duplicados semánticos (spec 006 FR-008). La señal semántica
            nunca cambia el resultado del registro (spec 006 FR-012).
 
@@ -344,6 +368,9 @@ class IncidentService:
         else:
             incident = self._add_with_generated_id(build)
 
+        if self._semantic_store is not None:
+            self._index(incident, request.raw_text)
+
         if self._duplicate_detector is not None:
             detection = self._duplicate_detector.detect_open_duplicates(
                 incident.incident_id, request.title, request.raw_text, incident.duplicate_group_key
@@ -363,6 +390,46 @@ class IncidentService:
                 for item in self._repository.find_open_duplicates(incident.duplicate_group_key, incident.incident_id)
             )
         return IncidentCreation(incident=incident, triage=triage, duplicate_of=duplicate_of)
+
+    def _index(self, incident: Incident, raw_text: str) -> None:
+        """Indexa el incidente recién guardado; nunca aborta el registro (spec 007 FR-009)."""
+        assert self._semantic_store is not None
+        try:
+            self._semantic_store.index_incident(
+                incident.incident_id, incident.title, raw_text, incident.component, incident.status
+            )
+        except Exception as exc:  # noqa: BLE001 — cuota, red o proveedor: el incidente ya está guardado.
+            # Solo id y tipo: el mensaje podría arrastrar texto del incidente (spec 006 RNF-002).
+            _semantic_log.warning(
+                "No se pudo indexar el incidente: incident_id=%s error=%s", incident.incident_id, type(exc).__name__
+            )
+
+    def search_similar_incidents(self, query: str, limit: int = 5, only_open: bool = True) -> SimilarIncidentsResult:
+        """Busca incidentes indexados parecidos a un texto libre (spec 007 FR-011). Solo lee.
+
+        Similitud coseno (`1 - distancia`) con umbral `0.50`, sin excluir ningún id; orden
+        por similitud descendente y luego por `incident_id`.
+
+        Raises:
+            ValidationError: `invalid_payload` sobre `query` si está vacía o en blanco, o
+                sobre `limit` si no es un entero en `1..50`. El puerto no se llama.
+            SemanticSearchDisabledError: si no hay índice semántico configurado.
+            SemanticSearchUnavailableError: si la base vectorial o el proveedor no responden.
+        """
+        if not isinstance(query, str) or not query.strip():
+            raise ValidationError(
+                "invalid_payload", "La consulta no puede estar vacía ni contener solo espacios.", "query"
+            )
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= SIMILAR_SEARCH_LIMIT_MAX:
+            raise ValidationError(
+                "invalid_payload", f"limit debe ser un entero entre 1 y {SIMILAR_SEARCH_LIMIT_MAX}.", "limit"
+            )
+        if self._semantic_store is None:
+            raise SemanticSearchDisabledError()
+        matches = self._semantic_store.search_similar(
+            query, limit=limit, only_open=bool(only_open), min_similarity=SIMILAR_SEARCH_MIN_SIMILARITY
+        )
+        return SimilarIncidentsResult(limit=limit, only_open=bool(only_open), matches=tuple(matches))
 
     def evaluate_incident_sla(
         self, incident_id: str, reference_time: Optional[datetime] = None
@@ -480,6 +547,29 @@ def creation_to_contract(creation: IncidentCreation) -> Dict[str, Any]:
             for match in creation.possible_duplicates
         ],
         "semantic_search": creation.semantic_search,
+    }
+
+
+def similar_incidents_to_contract(result: SimilarIncidentsResult) -> Dict[str, Any]:
+    """Proyecta `search_similar_incidents` al contrato de spec 007 (solo canal MCP).
+
+    Única proyección que publica `snippet`; el cuerpo de creación no lo lleva.
+    """
+    return {
+        "query_limit": result.limit,
+        "only_open": result.only_open,
+        "total": len(result.matches),
+        "matches": [
+            {
+                "incident_id": match.incident_id,
+                "title": match.title,
+                "component": match.component,
+                "status": match.status,
+                "similarity_score": match.similarity_score,
+                "snippet": match.snippet,
+            }
+            for match in result.matches
+        ],
     }
 
 

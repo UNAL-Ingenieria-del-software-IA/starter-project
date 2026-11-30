@@ -42,14 +42,26 @@ unrecorded data-egress decision; and `docker-compose.yml` now runs `db` and `db-
 FR-017/RNF-003/RNF-004/E15 were amended to match). Spec 006 was written first, but the user
 decided on 2026-11-29 to implement it without waiting for the ADR (D-G1–D-G3 in
 `specs/006-semantic-duplicate-detection/spec.md`). Until an ADR covers them, F4 (f) is not
-met for spec 006. `langgraph` is not used yet.
+met for spec 006. `langgraph` is used since spec 007.
+
+**Open governance deviation (spec 007, LangGraph verification):**
+`specs/007-langgraph-duplicate-verification/spec.md` (E1–E18, written before the code;
+`tests/test_spec_007_langgraph_duplicates.py`) carries four deviations:
+- an LLM verifier that sends incident text to a Google chat model (D-G4, widens D-G2);
+- `factory.create_incident_service()` reading the environment and assembling
+  `IncidentService` outside `src/main.py`, against Art. 2.8/III.5 (D-G5, user decision of
+  2026-11-29);
+- Pydantic in `src/adapters/outbound/`, against T2 (D-G6);
+- a sixth MCP tool, which amends spec 005's tool list.
+
+Until an ADR covers them, F4 (f) is not met for spec 007.
 
 ## Commands (run from the repo root)
 
 ```bash
 uv sync                                                      # behind the local TLS proxy: uv sync --system-certs
 uv run ruff check src/                                       # lint + hexagonal boundaries (TID251/TID252), run first
-uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
+uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12, spec 007 E1–E18) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
 uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below); spec 006 E10–E12 also need the `vector` extension (INCIDENTOPS_TEST_PGVECTOR_URL, else the postgres URL; db-test has it)
 uv run python -X utf8 -m pytest -v -m docker                 # needs Docker + Compose v2; isolated projects, slow (~minutes)
 uv run python -X utf8 -m src.sla_calculator                  # SLA regression: 12 assertions, exits 1 on failure
@@ -60,7 +72,7 @@ uv run python -X utf8 -m src.adapters.inbound.cli create --title "..." --raw-tex
 uv run python -X utf8 -m src.adapters.inbound.cli sla INCIDENT_ID [--reference-time ISO] [--format table|json]
 uv run python -X utf8 -m src.adapters.inbound.cli health [--format table|json]   # real store probe: exit 0 connected / 4 unavailable
 uv run uvicorn src.main:app --host 127.0.0.1 --port 8080     # POST /v1/triage, GET /v1/health (liveness), GET /health (store probe 200/503), GET /api/v1/incidents/summary, POST /api/v1/incidents, GET /api/v1/incidents/{id}/sla (loopback only: no auth)
-uv run python -X utf8 -m src.adapters.inbound.mcp_server     # MCP over stdio: tools triage_incident, create_incident, get_active_incidents_summary, evaluate_incident_sla, check_health
+uv run python -X utf8 -m src.adapters.inbound.mcp_server     # MCP over stdio: tools triage_incident, create_incident, get_active_incidents_summary, evaluate_incident_sla, check_health, search_similar_incidents (MCP only, spec 007)
 docker compose up -d --build --wait                          # runtime: db (pgvector/pgvector:pg16, volume pgdata, loopback 127.0.0.1:${DB_HOST_PORT:-5433}) + api on 127.0.0.1:${API_HOST_PORT:-8080}
 docker compose --profile test up -d --wait db-test           # disposable test DB on 127.0.0.1:55432 (tmpfs); then INCIDENTOPS_TEST_POSTGRES_URL=postgresql://incidentops:incidentops@127.0.0.1:55432/incidentops
 uv run python -X utf8 -m src.context_audit --symbol evaluate_sla_status
@@ -69,7 +81,7 @@ uv run python -X utf8 -m src.incident_repository --records 2000 --iterations 2  
 ```
 
 - `DATABASE_URL` selects the store (`src/adapters/outbound/factory.py`, `create_repository`): default (unset or empty) `sqlite:///:memory:`, seeded with demo incidents `INC-2001`…`INC-2008` (reference instant `2026-11-24T09:00:00`); `sqlite:///<path>` opens a file and seeds nothing; `postgresql://…` selects PostgreSQL, which creates its schema and seeds the demo only if `incidents` is empty, on the first successful connection. Any other scheme (including `postgres://`) or a malformed PostgreSQL URL fails at startup (CLI exit `4`, uvicorn refuses to start); the message names the scheme, never the URL. Never print or log `DATABASE_URL`: it carries credentials.
-- Semantic search (spec 006) turns on only with `DATABASE_URL=postgresql://…` **and** a non-empty `GEMINI_API_KEY` (`build_semantic_search` in `src/main.py`; `GEMINI_EMBEDDING_MODEL` overrides `gemini-embedding-001`). Otherwise creation bodies carry `"semantic_search": "disabled"`. It never changes `is_duplicate`/`duplicate_of`, exit codes or HTTP status, and health probes ignore it. Never print or log `GEMINI_API_KEY`.
+- Semantic search (spec 006/007) turns on only with `DATABASE_URL=postgresql://…` **and** a non-empty `GEMINI_API_KEY`. `factory.create_incident_service()` then composes `PgVectorIncidentSemanticStore` + `LangGraphDuplicateDetector`, and otherwise `HeuristicDuplicateDetector`. `GEMINI_EMBEDDING_MODEL` overrides `gemini-embedding-001`; `GEMINI_CHAT_MODEL` overrides `gemini-3.5-flash-lite`. Otherwise creation bodies carry `"semantic_search": "disabled"`. It never changes `is_duplicate`/`duplicate_of`, exit codes or HTTP status, and health probes ignore it. Never print or log `GEMINI_API_KEY`.
 - Startup differs by channel (ADR-004, FR-019): the HTTP app starts **degraded** (`build_service(require_health=False)`) even if the store is down, and `GET /health` reports it; the MCP server starts degraded too and its `check_health` tool reports it; the CLI keeps fail-fast (`StoreUnavailableError` → exit `4`) except `health`, which prints the `unavailable` body to stdout and exits `4`.
 
 - Always use `-m src.<module>`; files import via `from src...`, so `uv run python src/foo.py` or running from inside `src/` fails. `pyproject.toml` sets `package = false`, so the package is not installed; pytest finds `src` via `[tool.pytest.ini_options] pythonpath = ["."]`.
@@ -100,6 +112,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
     - `evaluate_incident_sla(incident_id, reference_time)` is read-only. Missing id → `IncidentNotFoundError`; the instant is truncated to seconds in Bogotá time; an instant before `created_at` → `ValidationError("reference_before_creation")`.
     - The module also defines `ValidationError(code, message, field)`, `ReportInput`, and `parse_instant(value, field)` (adds `Z` support, which CPython 3.10's `fromisoformat` lacks; `parse_reference_time` is its alias).
     - The constructor also takes an optional `duplicate_detector`. Without one, creation uses only the key path (`semantic_search: "disabled"`). With one, its result also fills `possible_duplicates` and `semantic_search`, the two fields `creation_to_contract` appends (spec 006).
+    - Spec 007 adds a keyword-only `semantic_store`. When it is set, `create_incident` indexes right after `add_incident` (a failure → `WARNING` in `incidentops.semantic` with id and exception type only; the creation still succeeds) and before the detector. `search_similar_incidents(query, limit=5, only_open=True)` validates `query`/`limit` (`1..50`) as `ValidationError` and raises `SemanticSearchDisabledError` without a store. It searches at `0.50`, and `similar_incidents_to_contract` is the only projection that publishes `snippet` (`raw_text[:160]`, `left(raw_text, 160)` in SQL).
     - `check_health()` delegates to the repository on every call (no cache) and turns any exception into `False`.
     - `to_contract()`, `summary_to_contract()`, `creation_to_contract()`, `sla_audit_to_contract()` and `health_to_contract(available)` are the only projections to the public contracts. Both channels share them, which guarantees parity.
 - `src/adapters/inbound/api/` — `schemas.py` (pydantic DTOs, `extra="forbid"`, including `SummaryQueryParams`/`SLAQueryParams` for query strings and `CreateIncidentRequest`, whose fields all arrive as `StrictStr` so the service validates them) and `app.py` (`create_app(service)`):
@@ -136,11 +149,17 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
     - Lazy. One-time init under a session advisory lock: `CREATE EXTENSION IF NOT EXISTS vector` + **commit**, then `register_vector`, then `incident_embeddings` (`vector(768)`) and an HNSW `vector_cosine_ops` index.
     - Four constant search SQLs (`only_open` × exclude). The inner query orders by `<=>` so the index is used; the threshold compares the unrounded similarity.
     - Default provider: `GoogleGenerativeAIEmbeddings` (768 dims, task `SEMANTIC_SIMILARITY`), imported lazily. Every provider call is capped at 5 s in a thread pool. All failures become `SemanticSearchUnavailableError`.
-  - `semantic_duplicate_detector.py` — `SemanticDuplicateDetector(repository, semantic_search=None)`:
+  - `heuristic_duplicate_detector.py` — `HeuristicDuplicateDetector(repository)`: key-only `DuplicateDetectorPort` (spec 007 FR-008). It imports no LangGraph, so SQLite runs never load it.
+  - `langgraph_duplicate_detector.py` — `LangGraphDuplicateDetector(repository, semantic_search, verifier=None, *, api_key, model, llm_timeout_seconds=10)` (spec 007):
+    - The key duplicates are computed first and no node touches them. The graph is `retrieve_candidates` (`min_similarity=0.50`) → `route_after_retrieval` → `verify_duplicates` or `END` (`semantic_short_circuit`, 0 LLM calls) or `fallback_heuristic`.
+    - The LLM (`ChatGoogleGenerativeAI.with_structured_output`, Pydantic imported lazily, D-G6) only filters `possible_duplicates`, intersected with the candidates. It never indexes.
+    - Any failure → `semantic_search: "unavailable"`, `possible_duplicates: []`. `strategy` goes to the log only.
+    - Tests inject a fake verifier.
+  - `semantic_duplicate_detector.py` — `SemanticDuplicateDetector(repository, semantic_search=None)` (spec 006; no longer composed by default, still used by spec 006 tests):
     - Order: key duplicates, then `get_incident` + `index_incident`, then `search_similar` excluding itself. It drops ids already in `duplicate_of` and caps the list at 5.
     - Any semantic failure becomes `"unavailable"`, logged with the exception type only.
   - `demo_incidents.py` — `INC-2001`…`INC-2008`; group key and team derived from each title via `classify_incident` (only `INC-2001` gets `payment-availability`). `classified_demo_incidents()` is the seed for both engines.
-  - `factory.py` — `create_repository(DATABASE_URL)`. The `postgresql://` branch imports psycopg lazily (SQLite CLI runs never load the driver) and validates the URL offline with `conninfo_to_dict`.
+  - `factory.py` — `create_repository(DATABASE_URL)`; since spec 007 also `create_configured_repository` (health + demo seed), `create_semantic_store`, `create_duplicate_detector` and `create_incident_service(now=None, id_generator=None, *, require_health=True)`, which reads the environment (deviation D-G5); `src/main.py` delegates to them. The `postgresql://` branch imports psycopg lazily (SQLite CLI runs never load the driver) and validates the URL offline with `conninfo_to_dict`.
 - `src/main.py` — composition root: `build_repository(database_url=None, *, require_health=True)` (health check → `StoreUnavailableError`, demo seed for in-memory stores), `build_service(now=None, repository=None, id_generator=None, *, require_health=True)` (defaults to `RandomHexIdGenerator`), `cli`, a lazy `app` built with `require_health=False` (module `__getattr__`, so CLI runs never import FastAPI), and `mcp_server()` (same degraded startup; imports the MCP adapter lazily).
 - Legacy bridges in `src/` (`models.py`, `sla_calculator.py`, `triage_rules.py`, `working_time_calculator.py`, `holidays.py`) only re-export from `src/domain/`. `src/sla_calculator.py` keeps `_run_demo()`; `src/triage_rules.py` keeps `load_reports` and `_run_triage_audit` (they need `json`/`pathlib`). Bridges disappear in a later milestone with its own ADR — never add rules there.
 - `src/incident_repository.py` — benchmark harness only (spec 002 SC-001, spec 004 SC-005). It composes `SQLiteIncidentRepository` (or `create_repository(--database-url)`) + `IncidentService` + `FixedClock`, seeds synthetic incidents via `save_incident`, runs `vacuum_analyze()` on PostgreSQL, and prints the average and p95 with and without a filter. It contains no SQL; persistence lives in `src/adapters/outbound/`.

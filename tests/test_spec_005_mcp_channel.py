@@ -54,8 +54,16 @@ TOOLS = (
     "get_active_incidents_summary",
     "evaluate_incident_sla",
     "check_health",
+    # Sexta herramienta: enmienda de spec 007 FR-013.
+    "search_similar_incidents",
 )
-READ_ONLY_TOOLS = {"triage_incident", "get_active_incidents_summary", "evaluate_incident_sla", "check_health"}
+READ_ONLY_TOOLS = {
+    "triage_incident",
+    "get_active_incidents_summary",
+    "evaluate_incident_sla",
+    "check_health",
+    "search_similar_incidents",
+}
 
 
 class UnavailableOnReadRepository(InMemoryIncidentRepository):
@@ -403,7 +411,7 @@ def test_bdd_e9_stdout_solo_protocolo():
     When  un cliente lo inicializa, lista sus herramientas y llama a
           `get_active_incidents_summary`, `evaluate_incident_sla` con `INC-9999` y `check_health`
     Then  cada línea de stdout es un mensaje JSON-RPC 2.0
-    And   las cinco herramientas aparecen en orden, el resumen tiene incidentes activos, la
+    And   las seis herramientas (spec 007) aparecen en orden, el resumen tiene incidentes activos, la
           auditoría de `INC-9999` es un error y la sonda responde `connected`
     """
     lines, responses = _stdio_session(
@@ -486,7 +494,7 @@ def test_bdd_e12_solo_el_registro_es_escritura():
     Given el servidor MCP
     When  un cliente lista sus herramientas
     Then  `create_incident` declara que modifica estado
-    And   las otras cuatro se declaran de solo lectura
+    And   las demás se declaran de solo lectura
     """
     tools = asyncio.run(_server().list_tools())
 

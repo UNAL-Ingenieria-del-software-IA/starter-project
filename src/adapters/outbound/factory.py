@@ -1,14 +1,38 @@
-"""Selección del adaptador de persistencia a partir de `DATABASE_URL` (Art. III.5, ADR-004, ADR-006).
+"""Selección de adaptadores de salida y composición del servicio (Art. III.5, ADR-004, ADR-006, spec 007).
 
-La fábrica recibe la URL como argumento: solo la raíz de composición (`src/main.py`) lee
-el entorno. Los mensajes de error nombran el esquema, nunca la URL completa, porque la de
-PostgreSQL lleva credenciales (spec 004 RNF-003).
+`create_repository` recibe la URL como argumento. `create_incident_service` (spec 007
+FR-014) lee `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` y
+`GEMINI_CHAT_MODEL` y arma `IncidentService`; `src/main.py` delega en ella.
+
+Desviación abierta D-G5 (spec 007): el Art. 2.8 y el III.5 reservan la lectura del entorno
+y el ensamblado a la raíz de composición (`src/main.py`). Esta fábrica los hace por decisión
+del usuario del 2026-11-29, hasta que un ADR amplíe la raíz de composición o la función
+se mueva a `src/main.py` (ver AGENTS.md).
+
+Los mensajes de error nombran el esquema, nunca la URL completa, porque la de PostgreSQL
+lleva credenciales (spec 004 RNF-003). Nunca se registran la URL ni la clave. LangGraph,
+LangChain y pgvector se importan solo en la rama que los usa (spec 007 RNF-005).
 """
 
 from __future__ import annotations
 
+import os
+from datetime import datetime
+from typing import Optional
+
+from src.adapters.outbound.clock import FixedClock, SystemClock
+from src.adapters.outbound.demo_incidents import seed_demo_incidents
+from src.adapters.outbound.heuristic_duplicate_detector import HeuristicDuplicateDetector
+from src.adapters.outbound.id_generator import RandomHexIdGenerator
 from src.adapters.outbound.sqlite_repository import SQLiteIncidentRepository
-from src.application.ports import IncidentRepositoryPort
+from src.application.ports import (
+    DuplicateDetectorPort,
+    IncidentIdGeneratorPort,
+    IncidentRepositoryPort,
+    IncidentSemanticSearchPort,
+    StoreUnavailableError,
+)
+from src.application.services import IncidentService
 
 DEFAULT_DATABASE_URL = "sqlite:///:memory:"
 _SQLITE_PREFIX = "sqlite:///"
@@ -65,3 +89,105 @@ def _create_postgres_repository(database_url: str) -> IncidentRepositoryPort:
     except Exception:  # noqa: BLE001 — cualquier rechazo de libpq es una URL mal formada.
         raise ValueError(f"DATABASE_URL de PostgreSQL mal formada (esquema '{_POSTGRESQL_SCHEME}').") from None
     return PostgresIncidentRepository(database_url, seed_if_empty=classified_demo_incidents())
+
+
+# -- Composición por entorno (spec 007 FR-014, desviación D-G5) -------------------------
+
+
+def database_url_from_environment() -> str:
+    """`DATABASE_URL`, o la demo en memoria si está sin definir o vacía."""
+    return os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+
+
+def _gemini_api_key() -> str:
+    return (os.environ.get("GEMINI_API_KEY") or "").strip()
+
+
+def _is_postgresql(database_url: str) -> bool:
+    return database_url.startswith(_POSTGRESQL_SCHEME + "://")
+
+
+def create_configured_repository(
+    database_url: Optional[str] = None,
+    *,
+    require_health: bool = True,
+) -> IncidentRepositoryPort:
+    """Repositorio de `DATABASE_URL` con sonda opcional y la demo sembrada en memoria.
+
+    Raises:
+        ValueError: si la URL no es soportada o está mal formada (solo nombra el esquema).
+        StoreUnavailableError: si `require_health` y el almacén no responde.
+    """
+    url = database_url or database_url_from_environment()
+    repository = create_repository(url)
+    if require_health and not repository.check_health():
+        raise StoreUnavailableError()
+    if is_in_memory_url(url):
+        # Demo de H002 (spec 002, D1).
+        seed_demo_incidents(repository)
+    return repository
+
+
+def create_semantic_store(database_url: Optional[str] = None) -> Optional[IncidentSemanticSearchPort]:
+    """Índice pgvector, o `None` sin `postgresql://…` o sin `GEMINI_API_KEY` (spec 006 FR-011).
+
+    El adaptador es perezoso: no abre red ni crea el proveedor de embeddings.
+    """
+    url = database_url or database_url_from_environment()
+    api_key = _gemini_api_key()
+    if not _is_postgresql(url) or not api_key:
+        return None
+    from src.adapters.outbound.pgvector_semantic_store import (
+        DEFAULT_EMBEDDING_MODEL,
+        PgVectorIncidentSemanticStore,
+    )
+
+    model = (os.environ.get("GEMINI_EMBEDDING_MODEL") or "").strip() or DEFAULT_EMBEDDING_MODEL
+    return PgVectorIncidentSemanticStore(url, api_key=api_key, model=model)
+
+
+def create_duplicate_detector(
+    repository: IncidentRepositoryPort,
+    semantic_store: Optional[IncidentSemanticSearchPort],
+) -> DuplicateDetectorPort:
+    """`LangGraphDuplicateDetector` con índice semántico y clave; si no, `HeuristicDuplicateDetector`."""
+    api_key = _gemini_api_key()
+    if semantic_store is None or not api_key:
+        return HeuristicDuplicateDetector(repository)
+    from src.adapters.outbound.langgraph_duplicate_detector import (
+        DEFAULT_CHAT_MODEL,
+        LangGraphDuplicateDetector,
+    )
+
+    model = (os.environ.get("GEMINI_CHAT_MODEL") or "").strip() or DEFAULT_CHAT_MODEL
+    return LangGraphDuplicateDetector(repository, semantic_store, api_key=api_key, model=model)
+
+
+def create_incident_service(
+    now: Optional[datetime] = None,
+    id_generator: Optional[IncidentIdGeneratorPort] = None,
+    *,
+    require_health: bool = True,
+) -> IncidentService:
+    """Arma `IncidentService` según el entorno (spec 007 FR-014).
+
+    | Entorno | Repositorio | `semantic_store` | Detector |
+    |---|---|---|---|
+    | `postgresql://…` + `GEMINI_API_KEY` | PostgreSQL | pgvector | `LangGraphDuplicateDetector` |
+    | `postgresql://…` sin clave | PostgreSQL | — | `HeuristicDuplicateDetector` |
+    | SQLite (por defecto o archivo) | SQLite | — | `HeuristicDuplicateDetector` |
+
+    Raises:
+        ValueError: si `DATABASE_URL` no es soportada (solo nombra el esquema).
+        StoreUnavailableError: si `require_health` y el almacén no responde.
+    """
+    url = database_url_from_environment()
+    repository = create_configured_repository(url, require_health=require_health)
+    semantic_store = create_semantic_store(url)
+    return IncidentService(
+        FixedClock(now) if now is not None else SystemClock(),
+        repository,
+        id_generator if id_generator is not None else RandomHexIdGenerator(),
+        create_duplicate_detector(repository, semantic_store),
+        semantic_store=semantic_store,
+    )

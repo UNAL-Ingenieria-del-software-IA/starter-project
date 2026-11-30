@@ -91,9 +91,10 @@ _UPSERT_SQL = """
 
 # La subconsulta ordena solo por distancia para que el índice HNSW se use; el umbral y el
 # desempate por id se aplican fuera. Parámetros: vector, [exclude], vector, limit, umbral.
+# `left(raw_text, 160)` cuenta caracteres, igual que `raw_text[:160]` en Python (spec 007 FR-012).
 SEARCH_SQL = """
-    SELECT incident_id, title, component, status, similarity_score FROM (
-        SELECT incident_id, title, component, status,
+    SELECT incident_id, title, component, status, similarity_score, snippet FROM (
+        SELECT incident_id, title, component, status, left(raw_text, 160) AS snippet,
                1 - (embedding <=> %s::vector) AS similarity_score
         FROM incident_embeddings
         ORDER BY embedding <=> %s::vector
@@ -103,8 +104,8 @@ SEARCH_SQL = """
 """
 
 SEARCH_OPEN_SQL = """
-    SELECT incident_id, title, component, status, similarity_score FROM (
-        SELECT incident_id, title, component, status,
+    SELECT incident_id, title, component, status, similarity_score, snippet FROM (
+        SELECT incident_id, title, component, status, left(raw_text, 160) AS snippet,
                1 - (embedding <=> %s::vector) AS similarity_score
         FROM incident_embeddings
         WHERE status IN ('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED')
@@ -115,8 +116,8 @@ SEARCH_OPEN_SQL = """
 """
 
 SEARCH_EXCLUDING_SQL = """
-    SELECT incident_id, title, component, status, similarity_score FROM (
-        SELECT incident_id, title, component, status,
+    SELECT incident_id, title, component, status, similarity_score, snippet FROM (
+        SELECT incident_id, title, component, status, left(raw_text, 160) AS snippet,
                1 - (embedding <=> %s::vector) AS similarity_score
         FROM incident_embeddings
         WHERE incident_id <> %s
@@ -127,8 +128,8 @@ SEARCH_EXCLUDING_SQL = """
 """
 
 SEARCH_OPEN_EXCLUDING_SQL = """
-    SELECT incident_id, title, component, status, similarity_score FROM (
-        SELECT incident_id, title, component, status,
+    SELECT incident_id, title, component, status, similarity_score, snippet FROM (
+        SELECT incident_id, title, component, status, left(raw_text, 160) AS snippet,
                1 - (embedding <=> %s::vector) AS similarity_score
         FROM incident_embeddings
         WHERE status IN ('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED')
@@ -316,6 +317,7 @@ class PgVectorIncidentSemanticStore:
                 component=row["component"],
                 status=row["status"],
                 similarity_score=round(float(row["similarity_score"]), 4),
+                snippet=row["snippet"],
             )
             for row in rows
         )

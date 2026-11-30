@@ -116,3 +116,27 @@ def test_rnf001_dominio_intacto():
             if term in text:
                 offenders.append(f"{path.relative_to(SRC.parent)} menciona {term!r}")
     assert not offenders, offenders
+
+
+def test_rnf006_langgraph_confinado():
+    """
+    Given todos los módulos de src/
+    When  se inspeccionan sus importaciones
+    Then  langgraph, langchain_core y langchain_google_genai solo aparecen en
+          src/adapters/outbound/, y Pydantic fuera de src/adapters/inbound/api/ solo en el
+          detector LangGraph (spec 007 RNF-006, desviación D-G6)
+    """
+    agent_roots = {"langgraph", "langchain_core", "langchain_google_genai"}
+    outbound = SRC / "adapters" / "outbound"
+    inbound_api = SRC / "adapters" / "inbound" / "api"
+    pydantic_allowed = {outbound / "langgraph_duplicate_detector.py"}
+    violations = []
+    for path in sorted(SRC.rglob("*.py")):
+        for lineno, module in _imports(path):
+            root = module.split(".")[0]
+            where = f"{path.relative_to(SRC.parent)}:{lineno} importa {module}"
+            if root in agent_roots and outbound not in path.parents:
+                violations.append(where)
+            if root == "pydantic" and inbound_api not in path.parents and path not in pydantic_allowed:
+                violations.append(where)
+    assert not violations, "\n".join(violations)

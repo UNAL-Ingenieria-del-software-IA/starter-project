@@ -288,9 +288,11 @@ class DuplicateDetectorPort(Protocol):
   se traduce en `semantic_search: "unavailable"` con `possible_duplicates` vacío.
 - **FR-008**: `create_incident` DEBE seguir este orden: `add_incident`, buscar duplicados
   por clave, indexar el nuevo incidente, buscar similares excluyéndolo. Si indexar falla,
-  no se busca.
+  no se busca. *Enmienda de spec 007 FR-009:* cuando el servicio tiene `semantic_store`,
+  indexa él tras `add_incident` y el detector ya no indexa.
 - **FR-009**: `possible_duplicates` NO DEBE contener el propio incidente ni ningún id que
-  ya esté en `duplicate_of`, y usa `limit = 5` y `min_similarity = 0.45`.
+  ya esté en `duplicate_of`, y usa `limit = 5` y `min_similarity = 0.45`. *Enmienda de
+  spec 007:* el detector LangGraph recupera con `min_similarity = 0.50`.
 - **FR-010**: Los tres canales DEBEN publicar los dos campos nuevos con la misma proyección
   (`creation_to_contract`). En `--format table`, la CLI DEBE imprimir en stdout una línea
   `SIMILAR: <id> (<score>)` por cada posible duplicado, después del `AVISO` de spec 003.
@@ -341,7 +343,8 @@ class DuplicateDetectorPort(Protocol):
 - **Mismo DSN que el almacén de incidentes.** La tabla `incident_embeddings` vive en la
   misma base PostgreSQL; no se añade otra variable de entorno.
 - **Sin búsqueda semántica expuesta como operación propia.** Solo se enriquece el registro;
-  no hay endpoint, subcomando ni herramienta MCP de búsqueda en este corte.
+  no hay endpoint, subcomando ni herramienta MCP de búsqueda en este corte. *Spec 007 añade
+  la herramienta MCP `search_similar_incidents`.*
 
 ### Contrato observable
 
@@ -368,7 +371,8 @@ deberán incluir los dos campos (`[]` y `"disabled"` sobre el almacén de demost
 - Reindexación masiva de incidentes existentes o del seed de demostración.
 - Búsqueda semántica sobre SQLite.
 - Fusión automática de incidentes por similitud.
-- Agentes LangGraph (`langgraph_duplicate_detector`, `langgraph_triage_agent`).
+- Agentes LangGraph (`langgraph_triage_agent`). `langgraph_duplicate_detector` lo cubre
+  spec 007.
 - Pool de conexiones para el almacén vectorial (necesitaría su propio ADR, como en ADR-004).
 
 ## Criterios de éxito

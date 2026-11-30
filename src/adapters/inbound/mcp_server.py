@@ -6,7 +6,8 @@ Uso (transporte stdio):
 Solo traduce argumentos, llama a `IncidentService` y devuelve las mismas proyecciones que
 HTTP y CLI (`to_contract`, `summary_to_contract`, `creation_to_contract`,
 `sla_audit_to_contract`, `health_to_contract`): la paridad entre canales sale por
-construcción (Art. 2.7). No importa dominio, persistencia ni librerías de agentes.
+construcción (Art. 2.7). La sexta herramienta, `search_similar_incidents`, solo existe en
+este canal (spec 007 FR-013) y usa `similar_incidents_to_contract`. No importa dominio, persistencia ni librerías de agentes.
 
 `stdout` pertenece al protocolo JSON-RPC: este módulo nunca escribe en él. Los diagnósticos
 van por `logging`, que el SDK dirige a `stderr`, y solo llevan herramienta, resultado y
@@ -29,7 +30,12 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from src.application.ports import IncidentIdConflictError, StoreUnavailableError
+from src.application.ports import (
+    IncidentIdConflictError,
+    SemanticSearchDisabledError,
+    SemanticSearchUnavailableError,
+    StoreUnavailableError,
+)
 from src.application.services import (
     CreateIncidentInput,
     IncidentNotFoundError,
@@ -40,6 +46,7 @@ from src.application.services import (
     health_to_contract,
     parse_instant,
     parse_reference_time,
+    similar_incidents_to_contract,
     sla_audit_to_contract,
     summary_to_contract,
     to_contract,
@@ -80,6 +87,12 @@ def _invoke(tool: str, call: Callable[[], _T]) -> _T:
     except StoreUnavailableError:
         outcome = "database_unavailable"
         raise _tool_error("database_unavailable", "el almacén de incidentes no responde.") from None
+    except SemanticSearchDisabledError:
+        outcome = "semantic_search_disabled"
+        raise _tool_error("semantic_search_disabled", "la búsqueda semántica no está configurada.") from None
+    except SemanticSearchUnavailableError:
+        outcome = "semantic_search_unavailable"
+        raise _tool_error("semantic_search_unavailable", "la búsqueda semántica no responde.") from None
     except Exception as exc:  # noqa: BLE001 — solo el tipo: nunca títulos, texto ni URL.
         outcome = "internal_error"
         raise _tool_error("internal_error", type(exc).__name__) from None
@@ -326,6 +339,54 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
             error [internal_error].
         """
         return _invoke("check_health", lambda: health_to_contract(service.check_health()))
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
+    def search_similar_incidents(query: str, limit: int = 5, only_open: bool = True) -> dict[str, Any]:
+        """Busca incidentes registrados cuyo texto se parece semánticamente a una consulta libre.
+
+        Funcionamiento y efectos:
+            Solo consulta: no crea, no modifica y no indexa incidentes. Convierte `query` en
+            un vector de embeddings y lo compara con el índice semántico de los incidentes
+            registrados mediante similitud coseno (`similarity_score = 1 - distancia
+            coseno`, de -1 a 1; más alto = más parecido). Devuelve solo coincidencias con
+            similitud mayor o igual a 0.50, ordenadas por similitud descendente y, a igual
+            puntuación, por `incident_id`. Úsala para preguntas como «¿ya se reportó algo
+            parecido a esto?» antes de registrar un incidente, o para encontrar incidentes
+            relacionados redactados con otras palabras. Es una señal consultiva: no decide
+            si algo es duplicado (para eso `create_incident` devuelve `duplicate_of`). Solo
+            están indexados los incidentes registrados con `create_incident` mientras la
+            búsqueda semántica estaba activa (PostgreSQL con pgvector y clave de Gemini).
+
+        Args:
+            query: Texto libre a comparar, p. ej. "la pasarela de pagos rechaza todas las
+                tarjetas". No puede estar vacío ni contener solo espacios.
+            limit: Número máximo de coincidencias, entero de 1 a 50. Por defecto 5.
+            only_open: Si es true (por defecto), solo devuelve incidentes activos (OPEN,
+                IN_PROGRESS o ESCALATION_REQUIRED); si es false, incluye también los
+                RESOLVED.
+
+        Returns:
+            dict con `query_limit` (el `limit` aplicado), `only_open` (bool), `total`
+            (número de coincidencias) y `matches`: lista de objetos con
+            `incident_id` (str), `title` (str), `component` (str), `status` (estado al
+            indexar: "OPEN", "IN_PROGRESS", "ESCALATION_REQUIRED" o "RESOLVED"),
+            `similarity_score` (float con 4 decimales) y `snippet` (los primeros 160
+            caracteres del texto del reporte como máximo).
+
+        Errors:
+            error [invalid_payload] query: la consulta está vacía o solo tiene espacios.
+            error [invalid_payload] limit: `limit` es menor o igual a 0, mayor que 50 o no
+                es un entero.
+            error [semantic_search_disabled]: el almacén vectorial no está configurado en
+                este servidor (SQLite o sin GEMINI_API_KEY); la búsqueda no es posible.
+            error [semantic_search_unavailable]: el almacén vectorial o el proveedor de
+                embeddings no responde; reintenta más tarde.
+            error [internal_error]: fallo inesperado; el mensaje solo nombra el tipo.
+        """
+        return _invoke(
+            "search_similar_incidents",
+            lambda: similar_incidents_to_contract(service.search_similar_incidents(query, limit, only_open)),
+        )
 
     return mcp
 

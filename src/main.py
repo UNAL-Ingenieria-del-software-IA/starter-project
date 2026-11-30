@@ -1,9 +1,10 @@
 """Raíz de composición de IncidentOps (Constitución Art. 2.1, 2.8 y III.5).
 
-Único módulo que conoce implementaciones concretas (relojes, repositorios y búsqueda
-semántica), el único que lee `DATABASE_URL`, `GEMINI_API_KEY` y `GEMINI_EMBEDDING_MODEL`
-y el único que las inyecta en el caso de uso compartido. Los
-adaptadores primarios reciben `IncidentService` ya construido.
+Conoce las implementaciones concretas y las inyecta en el caso de uso compartido; los
+adaptadores primarios reciben `IncidentService` ya construido. Desde spec 007 (FR-014) la
+lectura de `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` y `GEMINI_CHAT_MODEL`
+y el ensamblado por entorno viven en `factory.create_incident_service()`, en la que este
+módulo delega (desviación D-G5 del Art. 2.8 y III.5, ver AGENTS.md).
 
     uv run uvicorn src.main:app --host 127.0.0.1 --port 8080
     uv run python -X utf8 -m src.adapters.inbound.cli triage --raw-text "..."
@@ -23,26 +24,22 @@ temprano (`StoreUnavailableError`) salvo en `health`, que lo convierte en `unava
 
 from __future__ import annotations
 
-import os
 from datetime import datetime
 from typing import Any, Optional
 
 from src.adapters.inbound.cli import create_cli
 from src.adapters.outbound.clock import FixedClock, SystemClock
-from src.adapters.outbound.demo_incidents import seed_demo_incidents
 from src.adapters.outbound.factory import (
-    DEFAULT_DATABASE_URL,
-    create_repository,
-    is_in_memory_url,
+    create_configured_repository,
+    create_incident_service,
+    create_semantic_store,
 )
 from src.adapters.outbound.id_generator import RandomHexIdGenerator
-from src.adapters.outbound.semantic_duplicate_detector import SemanticDuplicateDetector
 from src.application.ports import (
     DuplicateDetectorPort,
     IncidentIdGeneratorPort,
     IncidentRepositoryPort,
     IncidentSemanticSearchPort,
-    StoreUnavailableError,
 )
 from src.application.services import IncidentService
 
@@ -54,45 +51,23 @@ def build_repository(
 ) -> IncidentRepositoryPort:
     """Selecciona el repositorio por `DATABASE_URL` (por defecto, demo en memoria).
 
-    Con `require_health=False` (canal HTTP, FR-019) no exige que el almacén responda: el
-    adaptador PostgreSQL es perezoso y la sonda `GET /health` informa la disponibilidad.
+    Con `require_health=False` (canales HTTP y MCP, FR-019) no exige que el almacén
+    responda: el adaptador PostgreSQL es perezoso y la sonda informa la disponibilidad.
 
     Raises:
         ValueError: si la URL no es soportada o está mal formada (solo nombra el esquema).
         StoreUnavailableError: si `require_health` y el almacén no responde.
     """
-    url = database_url or _database_url()
-    repository = create_repository(url)
-    if require_health and not repository.check_health():
-        raise StoreUnavailableError()
-    if is_in_memory_url(url):
-        # Demo de H002 (spec 002, D1): sin persistencia de incidentes hasta H003.
-        seed_demo_incidents(repository)
-    return repository
-
-
-def _database_url() -> str:
-    return os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+    return create_configured_repository(database_url, require_health=require_health)
 
 
 def build_semantic_search(database_url: Optional[str] = None) -> Optional[IncidentSemanticSearchPort]:
     """Índice semántico pgvector, o `None` si no se puede activar (spec 006 FR-011).
 
     Solo se activa con `DATABASE_URL` `postgresql://…` y `GEMINI_API_KEY` no vacía. El
-    adaptador es perezoso y se importa aquí para que SQLite no cargue `pgvector` ni
-    LangChain (RNF-005). Nunca se registran la URL ni la clave.
+    adaptador es perezoso y se importa solo en esa rama (RNF-005).
     """
-    url = database_url or _database_url()
-    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-    if not url.startswith("postgresql://") or not api_key:
-        return None
-    from src.adapters.outbound.pgvector_semantic_store import (
-        DEFAULT_EMBEDDING_MODEL,
-        PgVectorIncidentSemanticStore,
-    )
-
-    model = (os.environ.get("GEMINI_EMBEDDING_MODEL") or "").strip() or DEFAULT_EMBEDDING_MODEL
-    return PgVectorIncidentSemanticStore(url, api_key=api_key, model=model)
+    return create_semantic_store(database_url)
 
 
 def build_service(
@@ -107,18 +82,18 @@ def build_service(
 
     `now` fija el reloj, `repository` sustituye a `DATABASE_URL` e `id_generator` al
     generador aleatorio de identificadores (spec 003 research §R7). `require_health` se
-    propaga a `build_repository` (spec 004 research §R3).
+    propaga al repositorio (spec 004 research §R3).
 
-    Detector de duplicados (spec 006): si no se inyecta y el repositorio sale de
-    `DATABASE_URL`, se compone `SemanticDuplicateDetector` con el índice semántico cuando
-    está configurado (`semantic_search` = `disabled` si no). Con un `repository` inyectado
-    y sin detector, solo se usa la señal exacta de spec 003.
+    Sin `repository` ni `duplicate_detector`, delega en `create_incident_service()`
+    (spec 007 FR-014): LangGraph + pgvector con PostgreSQL y `GEMINI_API_KEY`, y
+    `HeuristicDuplicateDetector` en otro caso. Con `repository` o `duplicate_detector`
+    inyectados (pruebas), se usan tal cual, sin índice semántico en el servicio.
     """
+    if repository is None and duplicate_detector is None:
+        return create_incident_service(now, id_generator, require_health=require_health)
     clock = FixedClock(now) if now is not None else SystemClock()
     if repository is None:
         repository = build_repository(require_health=require_health)
-        if duplicate_detector is None:
-            duplicate_detector = SemanticDuplicateDetector(repository, build_semantic_search())
     return IncidentService(
         clock,
         repository,
