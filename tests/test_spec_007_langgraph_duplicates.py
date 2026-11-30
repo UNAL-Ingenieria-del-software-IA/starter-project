@@ -553,7 +553,7 @@ def _run_script(script: str, env_overrides: Dict[str, str]) -> str:
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"DATABASE_URL", "GEMINI_API_KEY", "GEMINI_CHAT_MODEL", "GEMINI_EMBEDDING_MODEL"}
+        if key not in {"DATABASE_URL", "GEMINI_API_KEY", "GEMINI_MODEL", "GEMINI_EMBEDDING_MODEL"}
     }
     env.update(env_overrides)
     result = subprocess.run(

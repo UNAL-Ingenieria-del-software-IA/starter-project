@@ -2,7 +2,7 @@
 
 `create_repository` recibe la URL como argumento. `create_incident_service` (spec 007
 FR-014) lee `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` y
-`GEMINI_CHAT_MODEL` y arma `IncidentService`; `src/main.py` delega en ella.
+`GEMINI_MODEL` y arma `IncidentService`; `src/main.py` delega en ella.
 
 Desviación abierta D-G5 (spec 007): el Art. 2.8 y el III.5 reservan la lectura del entorno
 y el ensamblado a la raíz de composición (`src/main.py`). Esta fábrica los hace por decisión
@@ -159,7 +159,7 @@ def create_duplicate_detector(
         LangGraphDuplicateDetector,
     )
 
-    model = (os.environ.get("GEMINI_CHAT_MODEL") or "").strip() or DEFAULT_CHAT_MODEL
+    model = (os.environ.get("GEMINI_MODEL") or "").strip() or DEFAULT_CHAT_MODEL
     return LangGraphDuplicateDetector(repository, semantic_store, api_key=api_key, model=model)
 
 

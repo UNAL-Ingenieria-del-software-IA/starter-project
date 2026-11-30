@@ -15,7 +15,7 @@
           "environment":{
              "DATABASE_URL": "{env:DATABASE_URL}",
              "GEMINI_API_KEY": "{env:GEMINI_API_KEY}",
-             "GEMINI_CHAT_MODEL": "{env:GEMINI_CHAT_MODEL}",
+             "GEMINI_MODEL": "{env:GEMINI_MODEL}",
              "GEMINI_EMBEDDING_MODEL": "{env:GEMINI_EMBEDDING_MODEL}"
           }
        }

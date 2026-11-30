@@ -33,7 +33,7 @@ Quedan abiertas las dependencias de gobernanza D-G1 a D-G6 (ver «Dependencias»
 | Composición | `factory.create_incident_service()` lee el entorno y arma el servicio (desviación D-G5). |
 | `snippet` | Hasta 160 caracteres de `raw_text`. Solo lo publica la herramienta nueva. |
 | Canales de la búsqueda | Solo MCP. |
-| Modelo de chat | `gemini-3.5-flash-lite`, configurable con `GEMINI_CHAT_MODEL`. |
+| Modelo de chat | `gemini-3.5-flash-lite`, configurable con `GEMINI_MODEL`. |
 
 **Respaldo**: Constitución (`docs/constitution.md`), Art. 1.3 (determinismo), 1.11 (la clave
 de grupo la calcula el dominio), 2.1, 2.3 y 2.4 (puertos y fronteras), 2.8 y III.5 (raíz de
@@ -396,7 +396,7 @@ START → retrieve_candidates ─┬─ error ───────────�
     que actualizar `TOOLS` en `tests/test_spec_005_mcp_channel.py`.
 - **FR-014**: `create_incident_service(now=None, *, require_health=True)` en
   `src/adapters/outbound/factory.py` DEBE leer `DATABASE_URL`, `GEMINI_API_KEY`,
-  `GEMINI_EMBEDDING_MODEL` y `GEMINI_CHAT_MODEL`, y componer:
+  `GEMINI_EMBEDDING_MODEL` y `GEMINI_MODEL`, y componer:
 
   | Entorno | Repositorio | `semantic_store` | Detector |
   |---|---|---|---|
@@ -484,7 +484,7 @@ El cuerpo de creación de spec 003 + spec 006 **no cambia**.
 - `langchain-google-genai` (≥ 4.4) admite `ChatGoogleGenerativeAI(...).with_structured_output`
   con un modelo Pydantic.
 - El modelo `gemini-3.5-flash-lite` está disponible para la clave del usuario. Si no lo está,
-  `GEMINI_CHAT_MODEL` permite cambiarlo sin tocar código.
+  `GEMINI_MODEL` permite cambiarlo sin tocar código.
 
 ## Dependencias
 

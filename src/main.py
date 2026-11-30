@@ -2,7 +2,7 @@
 
 Conoce las implementaciones concretas y las inyecta en el caso de uso compartido; los
 adaptadores primarios reciben `IncidentService` ya construido. Desde spec 007 (FR-014) la
-lectura de `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` y `GEMINI_CHAT_MODEL`
+lectura de `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` y `GEMINI_MODEL`
 y el ensamblado por entorno viven en `factory.create_incident_service()`, en la que este
 módulo delega (desviación D-G5 del Art. 2.8 y III.5, ver AGENTS.md).
 
