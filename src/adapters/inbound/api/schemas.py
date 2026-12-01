@@ -13,7 +13,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from src.domain.models import DuplicateType, IncidentStatus, SeverityLevel, TeamName, TriageAction
+from src.domain.models import DuplicateType, IncidentStatus, SeverityLevel, TeamName, TriageAction, TriageStrategy
 
 
 class ReportIn(BaseModel):
@@ -34,7 +34,10 @@ class TriageRequest(BaseModel):
 
 
 class TriageResultOut(BaseModel):
-    """Campos públicos de un resultado (spec 001 §5.2)."""
+    """Campos públicos de un resultado (spec 001 §5.2; spec 007 FR-025 añade los dos últimos).
+
+    `IncidentCreatedResponse` no publica `strategy` ni `similar_incident_ids`.
+    """
 
     severity: SeverityLevel
     component: str
@@ -44,6 +47,8 @@ class TriageResultOut(BaseModel):
     duplicate_group_key: Optional[str]
     merge: bool
     analysis: List[str]
+    strategy: TriageStrategy
+    similar_incident_ids: List[str] = Field(max_length=3)
 
 
 class TriageResponse(BaseModel):

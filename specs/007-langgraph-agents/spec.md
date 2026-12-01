@@ -2,10 +2,12 @@
 
 **Rama de la funcionalidad**: `007-langgraph-agents`
 
-**Creado**: 2026-11-29 (Parte I) · 2026-11-30 (Parte II)
+**Creado**: 2026-11-29 (Parte I) · 2026-11-30 (Parte II) · **Enmendado**: 2026-12-01
+(SC-009 y criterio P0/P1 del prompt, tras la evidencia de T031)
 
 **Estado**: Borrador para revisión. Cada parte se escribió **antes** de implementar
-(Constitución, F1): la Parte I ya está implementada y probada; la Parte II está pendiente.
+(Constitución, F1): las Partes I y II están implementadas y probadas. La enmienda del
+2026-12-01 se escribió antes de cambiar el prompt y el arnés manual.
 Quedan abiertas las dependencias de gobernanza D-G1 a D-G8 (ver «Gobernanza compartida»).
 
 **Entrada**: dos decisiones del usuario, fusionadas el 2026-11-30:
@@ -84,6 +86,22 @@ desviaciones de gobernanza; por eso viven en un solo documento.
   es una etiqueta interna de log (`llm_verified`, `semantic_short_circuit`,
   `heuristic_fallback`) que nunca se publica; el de la Parte II es el campo público `strategy`
   del triaje.
+
+### Session 2026-12-01 (enmienda tras la evidencia de T031)
+
+- Q: ¿Cómo se mide SC-009 si el modelo real no es determinista aun con `temperature=0`? → A:
+  La paridad que exige el Art. 2.7 es del **código**: el mismo veredicto debe publicarse igual
+  por todos los canales. SC-009 se mide con **una** llamada al modelo por reporte, cuyo veredicto
+  se proyecta por los cuatro bordes (un proveedor que repite el primer veredicto de cada texto);
+  los cuerpos deben ser idénticos byte a byte. La varianza entre llamadas al modelo se informa
+  aparte y no cuenta como fallo de paridad. Sin caché de veredictos en producción (sigue fuera
+  de alcance).
+- Q: ¿Se puede cambiar el prompt para separar P0 de P1? → A: Sí, una sola vez y dentro del
+  vocabulario de reglas del Art. 1.4: P0 solo para exposición de datos entre organizaciones o
+  indisponibilidad global de un servicio crítico de cobro (pagos, tarjetas, checkout); la
+  indisponibilidad global de un servicio no crítico (inicio de sesión, certificados, base de
+  datos o la plataforma en general) y la saturación de infraestructura compartida son P1. Es la
+  misma escala que `decide_severity`; el suelo de criticidad no cambia (FR-021, FR-022).
 
 ## Parte I — Verificación de posibles duplicados
 
@@ -925,6 +943,12 @@ modelo.
     `created_at` y la lista de incidentes de contexto. El veredicto DEBE declarar
     `severity`, `component`, `impact_kind` (`availability`, `shared_performance` o `none`) y
     como máximo tres `notes`. El modelo NO elige equipo, acción ni clave de grupo.
+  - El prompt (secciones fijas, RNF-013) DEBE describir la escala de severidad con los mismos
+    criterios de impacto que `decide_severity` (Art. 1.4): P0 solo para exposición entre
+    organizaciones o indisponibilidad global de un servicio crítico de cobro; P1 para
+    indisponibilidad global de un servicio no crítico (inicio de sesión, certificados, base de
+    datos, plataforma) o saturación de infraestructura compartida; P2 para un usuario
+    individual o degradación moderada; P3 para el resto (enmienda 2026-12-01).
   - El proveedor de veredicto por defecto DEBE ser
     `ChatGoogleGenerativeAI(model=…, google_api_key=…, temperature=0)
     .with_structured_output(_TriageVerdict)`; `_TriageVerdict` es un modelo Pydantic
@@ -1124,7 +1148,8 @@ estrategia se usó y qué historial se consultó.
 - Caché de veredictos, reintentos automáticos y circuit breaker.
 - Reclasificación masiva de incidentes ya guardados.
 - Aprendizaje, ajuste fino o evaluación automática del modelo dentro de `pytest`.
-- Cambiar el prompt, el modelo o el umbral sin nueva revisión de esta especificación.
+- Cambiar el prompt, el modelo o el umbral sin nueva revisión de esta especificación (la
+  revisión del 2026-12-01 autorizó solo el criterio P0/P1 de FR-021).
 - Que el agente decida duplicados, SLA, estados o fechas.
 
 ### Entidades clave
@@ -1208,8 +1233,11 @@ registra como desviación.
   `_run_demo()` y de los escenarios de spec 001–007, sin cambios de salida; ninguna
   clasificación crítica de la línea base queda rebajada por el agente en el conjunto
   graduado.
-- **SC-009 (paridad)**: el 100 % de los reportes del conjunto graduado clasifican igual por
-  REST, CLI y MCP con la misma composición.
+- **SC-009 (paridad)**: con la misma composición y **una sola** llamada al modelo por reporte
+  (su veredicto se repite en cada borde), el 100 % de los reportes del conjunto graduado
+  produce cuerpos de triaje idénticos byte a byte por `POST /v1/triage`,
+  `POST /api/v1/incidents/triage`, CLI y MCP. La varianza entre llamadas independientes al
+  modelo se informa como dato, no como fallo (enmienda 2026-12-01).
 - **SC-010 (privacidad)**: cero registros con títulos, `raw_text`, snippets, claves de API o
   URL de base de datos en la suite y en las pruebas de fallo.
 

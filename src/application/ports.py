@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable, List, Literal, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
-from src.domain.models import Incident, IncidentStatus
+from src.domain.models import Incident, IncidentReport, IncidentStatus, TriageResult
 
 # Estado de la búsqueda semántica en una creación (spec 006 FR-001).
 SemanticSearchState = Literal["enabled", "disabled", "unavailable"]
@@ -104,6 +104,21 @@ class IncidentRepositoryPort(Protocol):
 
     def check_health(self) -> bool:
         """`True` si el almacén responde. Nunca lanza."""
+        ...
+
+
+@runtime_checkable
+class TriageClassifierPort(Protocol):
+    """Clasificador de un reporte (Constitución Art. 3.2, ADR-007 §3, spec 007 FR-015).
+
+    Un solo método: no expone proveedor, modelo, prompt, credenciales, red ni SQL. El
+    reporte lleva su instante. `strategy` y `similar_incident_ids` los fija la
+    implementación. `RuleBasedTriageClassifier` (dominio) lo satisface por tipado
+    estructural; `LangGraphTriageAgent` (salida) con respaldo de reglas.
+    """
+
+    def classify_incident(self, report: IncidentReport) -> TriageResult:
+        """Clasificación de un reporte. Nunca lanza por la parte de IA (Art. VI.2)."""
         ...
 
 

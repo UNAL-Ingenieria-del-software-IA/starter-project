@@ -7,15 +7,15 @@ el resumen, crean incidentes, auditan su SLA y sondean el almacén. `to_contract
 `sla_audit_to_contract` (spec 003) y `health_to_contract` (spec 004) son las únicas
 proyecciones al contrato público, de modo que la paridad entre canales se obtiene por
 construcción (Art. 2.7). La clasificación y la clave de grupo
-salen solo de `classify_incident`, y minutos, incumplimiento y escalamiento solo de
-`evaluate_sla_status`.
+salen solo del `TriageClassifierPort` inyectado (por defecto `RuleBasedTriageClassifier`,
+spec 007 FR-017), y minutos, incumplimiento y escalamiento solo de `evaluate_sla_status`.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple, get_args
 
@@ -29,6 +29,7 @@ from src.application.ports import (
     SemanticSearchDisabledError,
     SemanticSearchState,
     SimilarIncidentMatch,
+    TriageClassifierPort,
 )
 from src.domain.models import (
     ACTIVE_STATUSES,
@@ -41,7 +42,7 @@ from src.domain.models import (
     TriageResult,
 )
 from src.domain.sla_calculator import evaluate_sla_status
-from src.domain.triage_rules import classify_incident, classify_incident_batch
+from src.domain.triage_rules import RuleBasedTriageClassifier, classify_incident_batch, normalize_component
 from src.domain.working_time_calculator import to_bogota
 
 # Límites de la solicitud de creación (spec 003 FR-002, FR-004).
@@ -207,6 +208,7 @@ class IncidentService:
         duplicate_detector: Optional[DuplicateDetectorPort] = None,
         *,
         semantic_store: Optional[IncidentSemanticSearchPort] = None,
+        triage_classifier: Optional[TriageClassifierPort] = None,
     ) -> None:
         self._clock = clock
         self._repository = repository
@@ -216,6 +218,10 @@ class IncidentService:
         # Con índice semántico, el servicio indexa cada creación y busca por similitud
         # (spec 007 FR-009, FR-011). El detector compuesto con él no indexa por su cuenta.
         self._semantic_store = semantic_store
+        # Sin clasificador inyectado, la línea base de reglas (spec 007 FR-017).
+        self._triage_classifier: TriageClassifierPort = (
+            triage_classifier if triage_classifier is not None else RuleBasedTriageClassifier()
+        )
 
     def check_health(self) -> bool:
         """`True` si el almacén responde a una consulta real (spec 004 FR-001–FR-004).
@@ -230,7 +236,11 @@ class IncidentService:
             return False
 
     def triage_incident(self, reports: Sequence[ReportInput]) -> List[TriageResult]:
-        """Valida y clasifica un lote de 1..N reportes, correlacionándolos entre sí.
+        """Valida y clasifica un lote de 1..N reportes.
+
+        Con la línea base de reglas, el lote se correlaciona entre sí con
+        `classify_incident_batch`. Con otro clasificador (el agente), cada reporte se
+        clasifica por separado y nunca se marca como duplicado ni `merge` (spec 007 FR-017).
 
         Raises:
             ValidationError: si el lote está vacío o algún `raw_text` está vacío o
@@ -258,7 +268,12 @@ class IncidentService:
             )
             for index, report in enumerate(reports, start=1)
         ]
-        return classify_incident_batch(domain_reports)
+        if isinstance(self._triage_classifier, RuleBasedTriageClassifier):
+            return classify_incident_batch(domain_reports)
+        return [
+            replace(self._triage_classifier.classify_incident(report), duplicate_type="none", merge=False)
+            for report in domain_reports
+        ]
 
     def get_active_incidents_summary(
         self,
@@ -276,7 +291,8 @@ class IncidentService:
             ValidationError: `invalid_payload` si el filtro está vacío o solo tiene espacios.
         """
         if component_filter is not None:
-            component_filter = component_filter.strip().lower()
+            # Sin mayúsculas, sin espacios y sin alias (`payments-gateway`, spec 007 FR-028).
+            component_filter = normalize_component(component_filter)
             if not component_filter:
                 raise ValidationError(
                     "invalid_payload",
@@ -316,7 +332,8 @@ class IncidentService:
 
         1. Valida título, texto, identificador, estado y resolución (FR-002, FR-004, FR-005).
         2. Completa `created_at` con el reloj y normaliza a Bogotá (Art. 1.7).
-        3. Clasifica el texto con el triaje canónico de un solo reporte (FR-003, FR-023).
+        3. Clasifica el texto con el clasificador inyectado (FR-003, FR-023; spec 007
+           FR-018): la línea base de reglas o el agente con respaldo.
         4. Guarda sin reemplazar (`add_incident`); un identificador generado que choca se
            regenera, uno enviado por el cliente propaga el conflicto (409).
         5. Si hay índice semántico, indexa el incidente guardado; un fallo se registra en el
@@ -345,7 +362,7 @@ class IncidentService:
                 "invalid_payload", "La resolución no puede ser anterior a la creación.", "resolved_at"
             )
 
-        triage = classify_incident(
+        triage = self._triage_classifier.classify_incident(
             IncidentReport(incident_id=incident_id or "R1", raw_text=request.raw_text, created_at=created_at)
         )
 
@@ -497,7 +514,8 @@ class IncidentService:
 def to_contract(result: TriageResult) -> Dict[str, Any]:
     """Proyecta un resultado de dominio a los campos públicos de la spec 001 §5.2.
 
-    No publica `incident_id`, `rationale` ni `consistency_ratio`.
+    Desde spec 007 (FR-025) añade `strategy` y `similar_incident_ids` después de
+    `analysis`. No publica `incident_id`, `rationale` ni `consistency_ratio`.
     """
     return {
         "severity": result.severity,
@@ -508,6 +526,8 @@ def to_contract(result: TriageResult) -> Dict[str, Any]:
         "duplicate_group_key": result.duplicate_group_key,
         "merge": result.merge,
         "analysis": list(result.analysis),
+        "strategy": result.strategy,
+        "similar_incident_ids": list(result.similar_incident_ids),
     }
 
 

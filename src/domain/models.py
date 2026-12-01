@@ -35,6 +35,10 @@ TriageAction = Literal[
     "manual_review",
 ]
 
+# Camino que tomó la clasificación (spec 007 FR-025): sin agente compuesto, el agente
+# decidió, o el agente estaba compuesto y actuó el respaldo de reglas.
+TriageStrategy = Literal["heuristic", "langgraph_agent", "heuristic_fallback"]
+
 
 @dataclass(frozen=True)
 class SLARule:
@@ -99,6 +103,10 @@ class TriageResult:
 
     Los campos nuevos tienen valores por defecto para mantener compatibilidad con
     los consumidores existentes que solo usan severity/component/rationale.
+
+    `strategy` y `similar_incident_ids` (spec 007 FR-025) los fija la implementación del
+    clasificador: `similar_incident_ids` lleva como máximo tres ids del contexto entregado
+    al agente y queda vacío sin agente o con respaldo.
     """
 
     incident_id: str
@@ -112,6 +120,8 @@ class TriageResult:
     merge: bool = False
     action: TriageAction = "manual_review"
     analysis: Tuple[str, ...] = ()
+    strategy: TriageStrategy = "heuristic"
+    similar_incident_ids: Tuple[str, ...] = ()
 
     def to_output_line(self) -> str:
         """Serializa en el formato `<output>` acordado."""

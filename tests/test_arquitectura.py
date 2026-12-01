@@ -105,14 +105,18 @@ def test_dominio_no_lee_el_reloj():
 def test_rnf001_dominio_intacto():
     """
     Given los módulos de src/domain/
-    When  se buscan referencias a la búsqueda semántica
-    Then  no existe ninguna: similitud, embeddings y vectores viven fuera del núcleo
-          (spec 006 RNF-001)
+    When  se buscan implementaciones de búsqueda semántica
+    Then  no existe ninguna: embeddings, vectores, proveedores y el puerto semántico viven
+          fuera del núcleo (spec 006 RNF-001)
+
+    Spec 007 Parte II (FR-025) añade `TriageResult.similar_incident_ids`, así que la prueba
+    ya no veta la subcadena «similar» sino las piezas que implementan la búsqueda
+    (research §R2; no se relaja ninguna clasificación).
     """
     offenders = []
     for path in _layer_files("domain"):
         text = path.read_text(encoding="utf-8").lower()
-        for term in ("pgvector", "embedding", "semantic", "similar", "langchain"):
+        for term in ("pgvector", "embedding", "langchain", "search_similar", "semantic_store"):
             if term in text:
                 offenders.append(f"{path.relative_to(SRC.parent)} menciona {term!r}")
     assert not offenders, offenders
@@ -124,12 +128,12 @@ def test_rnf006_langgraph_confinado():
     When  se inspeccionan sus importaciones
     Then  langgraph, langchain_core y langchain_google_genai solo aparecen en
           src/adapters/outbound/, y Pydantic fuera de src/adapters/inbound/api/ solo en el
-          detector LangGraph (spec 007 RNF-006, desviación D-G6)
+          detector y el agente de triaje LangGraph (spec 007 RNF-006 y RNF-012, D-G6)
     """
     agent_roots = {"langgraph", "langchain_core", "langchain_google_genai"}
     outbound = SRC / "adapters" / "outbound"
     inbound_api = SRC / "adapters" / "inbound" / "api"
-    pydantic_allowed = {outbound / "langgraph_duplicate_detector.py"}
+    pydantic_allowed = {outbound / "langgraph_duplicate_detector.py", outbound / "langgraph_triage_agent.py"}
     violations = []
     for path in sorted(SRC.rglob("*.py")):
         for lineno, module in _imports(path):
@@ -139,4 +143,29 @@ def test_rnf006_langgraph_confinado():
                 violations.append(where)
             if root == "pydantic" and inbound_api not in path.parents and path not in pydantic_allowed:
                 violations.append(where)
+    assert not violations, "\n".join(violations)
+
+
+def test_rnf012_confinamiento():
+    """
+    Given el agente de triaje LangGraph (spec 007 Parte II)
+    When  se inspeccionan las importaciones de src/domain/, src/application/ y del agente
+    Then  dominio y aplicación no importan langgraph, langchain_*, pydantic ni pgvector;
+          el agente vive en src/adapters/outbound/, solo depende de application y domain, y
+          el puerto que implementa está en application (spec 007 RNF-012, FR-015)
+    """
+    confined = {"langgraph", "langchain_core", "langchain_google_genai", "pydantic", "pgvector"}
+    violations = []
+    for layer in ("domain", "application"):
+        for path in _layer_files(layer):
+            for lineno, module in _imports(path):
+                if module.split(".")[0] in confined:
+                    violations.append(f"{path.relative_to(SRC.parent)}:{lineno} importa {module}")
+    agent = SRC / "adapters" / "outbound" / "langgraph_triage_agent.py"
+    assert agent.exists()
+    for lineno, module in _imports(agent):
+        if module.startswith("src.") and not module.startswith(("src.application", "src.domain")):
+            violations.append(f"{agent.relative_to(SRC.parent)}:{lineno} importa {module}")
+    ports = (SRC / "application" / "ports.py").read_text(encoding="utf-8")
+    assert "class TriageClassifierPort(Protocol)" in ports
     assert not violations, "\n".join(violations)

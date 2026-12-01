@@ -116,14 +116,21 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
         """Clasifica el texto crudo de un reporte de incidente sin guardarlo.
 
         Funcionamiento y efectos:
-            Ejecuta el triaje determinista de IncidentOps (señales → severidad → componente
-            → correlación) sobre un único reporte. Solo consulta: no crea, no modifica y no
-            lee incidentes del almacén. Úsala para responder «¿qué severidad, componente y
-            equipo corresponden a este reporte?» antes de decidir si registrarlo. Para
-            registrarlo y detectar duplicados abiertos usa `create_incident`. La severidad
-            sale de señales de impacto (caída total, pagos, datos, seguridad…); palabras
-            como «urgente», «hoy» o «ASAP» se registran como trampas léxicas y nunca suben
-            la severidad. El instante del reporte es el reloj del servidor.
+            Clasifica un único reporte sin guardarlo. Solo consulta: no crea, no modifica y
+            no lee incidentes del almacén a través del repositorio. Úsala para responder
+            «¿qué severidad, componente y equipo corresponden a este reporte?» antes de
+            decidir si registrarlo. Para registrarlo y detectar duplicados abiertos usa
+            `create_incident`. Sin agente configurado aplica el triaje determinista de
+            reglas (señales → severidad → componente). Con el agente (PostgreSQL con
+            pgvector y clave de Gemini) lee el reporte aunque no use palabras clave y se
+            apoya en incidentes históricos parecidos, abiertos y resueltos, como memoria
+            semántica; nunca rebaja la severidad que detectan las reglas. La severidad sale
+            del impacto (caída total, pagos, datos, seguridad…); palabras como «urgente»,
+            «hoy» o «ASAP» se registran como trampas léxicas y nunca suben la severidad.
+            Si el proveedor de IA o el índice de contexto fallan, responde con el motor
+            determinista de reglas: nunca devuelve un error por la IA. El alias de
+            componente `payments-gateway` se publica como `payment-gateway`. El instante
+            del reporte es el reloj del servidor.
 
         Args:
             incident_id: Etiqueta local del reporte (p. ej. "INC-1001" o "ticket-42").
@@ -138,14 +145,20 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
             ("P0" a "P3"), `component`, `recommended_team` ("Backend-Core",
             "Platform-SRE", "Data-DBA" o "Security-IAM"), `action`, `duplicate_type`,
             `duplicate_group_key` (str o null), `merge` (bool) y `analysis` (lista de
-            frases que justifican la decisión). Es el mismo cuerpo que
-            `POST /v1/triage` y que `cli triage --format json`.
+            frases que justifican la decisión; con el agente, la última empieza por
+            «Lectura semántica:»), `strategy` ("heuristic" sin agente,
+            "langgraph_agent" si decidió el agente, "heuristic_fallback" si el agente
+            cayó al respaldo de reglas) y `similar_incident_ids` (lista de 0 a 3 ids de
+            incidentes de contexto entregados al modelo; [] sin agente o con respaldo).
+            Es el mismo cuerpo que `POST /v1/triage`, `POST /api/v1/incidents/triage` y
+            `cli triage --format json`.
 
         Errors:
             error [invalid_payload] incident_id: la etiqueta está vacía.
             error [invalid_payload] reports[0].raw_text: el texto está vacío o solo
                 tiene espacios.
             error [internal_error]: fallo inesperado; el mensaje solo nombra el tipo.
+            Un fallo del proveedor de IA nunca es un error: se responde con las reglas.
         """
         if not incident_id.strip():
             raise _tool_error("invalid_payload", "la etiqueta no puede estar vacía.", "incident_id")
@@ -163,9 +176,12 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
 
         Funcionamiento y efectos:
             PERSISTE ESTADO: inserta un incidente nuevo en el almacén con estado OPEN.
-            Clasifica `raw_text` con el mismo triaje que `triage_incident`, guarda
-            severidad, componente, equipo y clave de grupo, y después busca incidentes
-            abiertos con la misma clave de duplicado. Nunca modifica ni fusiona otro
+            Clasifica `raw_text` con el mismo clasificador que `triage_incident` (reglas,
+            o el agente con la misma memoria semántica y el mismo respaldo determinista),
+            guarda severidad, componente, equipo y clave de grupo, y después busca
+            incidentes abiertos con la misma clave de duplicado. La respuesta no publica
+            `strategy` ni `similar_incident_ids`; duplicados y SLA siguen siendo
+            deterministas. Nunca modifica ni fusiona otro
             incidente: el aviso de duplicado es informativo. No es idempotente: dos
             llamadas sin `incident_id` crean dos incidentes distintos; si reintentas,
             envía el mismo `incident_id` para que el segundo intento falle con conflicto

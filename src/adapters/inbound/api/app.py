@@ -7,6 +7,9 @@ Solo traduce: petición → llamada a `IncidentService` y resultado → `to_cont
 `health_to_contract`. No contiene reglas de triaje, SLA ni duplicados (Constitución
 Art. 2.4).
 
+`POST /api/v1/incidents/triage` es un alias exacto de `POST /v1/triage` (spec 007 FR-027,
+desviación D-G8): mismo handler, contrato, códigos y sobre de error.
+
 Sondas (spec 004): `GET /v1/health` es liveness y no toca el almacén; `GET /health`
 consulta el almacén en cada petición y responde `200`/`503` con su propio cuerpo, fuera
 del sobre común. Sus registros solo anotan los cambios de estado (RNF-006).
@@ -209,11 +212,16 @@ def create_app(service: IncidentService) -> FastAPI:
         health_log.record(available, (time.perf_counter() - started) * 1000, status_code)
         return JSONResponse(status_code=status_code, content=health_to_contract(available))
 
-    @app.post(
-        "/v1/triage",
-        response_model=TriageResponse,
-        responses={400: {"model": ErrorEnvelope}, 422: {"model": ErrorEnvelope}, 500: {"model": ErrorEnvelope}},
-    )
+    triage_responses: dict = {
+        400: {"model": ErrorEnvelope},
+        422: {"model": ErrorEnvelope},
+        500: {"model": ErrorEnvelope},
+    }
+
+    # `POST /api/v1/incidents/triage` es un alias exacto del mismo handler: mismo esquema,
+    # cuerpo, códigos y sobre de error (spec 007 FR-027, desviación D-G8).
+    @app.post("/api/v1/incidents/triage", response_model=TriageResponse, responses=triage_responses)
+    @app.post("/v1/triage", response_model=TriageResponse, responses=triage_responses)
     def triage(request: TriageRequest) -> dict:
         reports = [ReportInput(raw_text=r.raw_text, created_at=r.created_at) for r in request.reports]
         results = service.triage_incident(reports)

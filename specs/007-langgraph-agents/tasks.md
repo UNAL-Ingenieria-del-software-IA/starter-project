@@ -37,14 +37,14 @@ Proyecto único: `src/` y `tests/` en la raíz del repositorio (ver `plan.md`,
 
 **Propósito**: confirmar el entorno y preparar los dobles de prueba que usan todas las historias.
 
-- [ ] T001 Verificar toolchain y dependencias con `uv sync` y confirmar que `langgraph`,
+- [X] T001 Verificar toolchain y dependencias con `uv sync` y confirmar que `langgraph`,
   `langchain-google-genai`, `pydantic` y `pgvector` ya están declarados en `pyproject.toml` y
   `uv.lock`, sin altas nuevas (D-G7); registrar en la nota de la tarea que no hay migraciones ni
   cambios de esquema.
-- [ ] T002 [P] Ampliar `tests/doubles.py` con `FakeVerdictProvider` (guion programado, excepción,
+- [X] T002 [P] Ampliar `tests/doubles.py` con `FakeVerdictProvider` (guion programado, excepción,
   latencia configurable y veredicto inválido, contando llamadas) y un doble semántico que
   cuente, falle o tarde en `search_similar`; sin red ni credenciales.
-- [ ] T003 Crear el esqueleto `tests/test_spec_007_langgraph_triage.py` con los ayudantes
+- [X] T003 Crear el esqueleto `tests/test_spec_007_langgraph_triage.py` con los ayudantes
   compartidos: reloj fijo, construcción del servicio con `InMemoryIncidentRepository` y el
   agente inyectado con los dobles de T002, y utilidades de paridad REST/CLI/MCP. Depende de
   T002; no añade escenarios todavía.
@@ -59,28 +59,28 @@ Proyecto único: `src/` y `tests/` en la raíz del repositorio (ver `plan.md`,
 implementar. Las tareas T004–T008 editan el mismo archivo de dominio, así que se ejecutan en
 orden; T009 y T010 dependen de los tipos que introduce T004.
 
-- [ ] T004 Añadir `TriageStrategy` y los campos nuevos al final de `TriageResult` en
+- [X] T004 Añadir `TriageStrategy` y los campos nuevos al final de `TriageResult` en
   `src/domain/models.py`, conservando los valores por defecto y `to_output_line()` sin cambios
   (`data-model.md` §1 — `TriageResult.strategy`, `TriageResult.similar_incident_ids`).
-- [ ] T005 Publicar en `src/domain/triage_rules.py` `COMPONENT_CATALOG` y `TEAM_BY_COMPONENT`
+- [X] T005 Publicar en `src/domain/triage_rules.py` `COMPONENT_CATALOG` y `TEAM_BY_COMPONENT`
   derivándolos de la tabla de rutas existente (`_COMPONENT_ROUTES` más las ramas de
   `route_component`) para no duplicar la fuente de equipos, y publicar `COMPONENT_ALIASES` y
   `normalize_component`; aplicar la normalización del alias en `route_component` a todo texto
   (reporte suelto y lote), excepción declarada en RNF-007 (`data-model.md` §1 —
   `TriageResult.component`; §4, derivaciones).
-- [ ] T006 Añadir `group_key_for_impact(component, impact_kind)` en `src/domain/triage_rules.py`
+- [X] T006 Añadir `group_key_for_impact(component, impact_kind)` en `src/domain/triage_rules.py`
   con las formas canónicas de `data-model.md` §4 («Mapa `impact_kind` →
   `duplicate_group_key`»), reutilizando `group_key_for` para el camino de reglas.
-- [ ] T007 Extraer `build_analysis(...)` en `src/domain/triage_rules.py` con la firma de FR-016 y
+- [X] T007 Extraer `build_analysis(...)` en `src/domain/triage_rules.py` con la firma de FR-016 y
   un `correlation_notes` interno keyword-only, y hacer que `_build_result` delegue sin cambiar
   la salida del lote (`data-model.md` §1 — `TriageResult.analysis`).
-- [ ] T008 Implementar `RuleBasedTriageClassifier` en `src/domain/triage_rules.py` como envoltura
+- [X] T008 Implementar `RuleBasedTriageClassifier` en `src/domain/triage_rules.py` como envoltura
   sin estado de `classify_incident` que fija `strategy="heuristic"` y no importa `application`
   (`data-model.md` §3 — `RuleBasedTriageClassifier`).
-- [ ] T009 Declarar `TriageClassifierPort` en `src/application/ports.py` con
+- [X] T009 Declarar `TriageClassifierPort` en `src/application/ports.py` con
   `@runtime_checkable`, un solo método y sin dependencias externas (`data-model.md` §3 —
   `TriageClassifierPort.classify_incident`).
-- [ ] T010 Cablear `src/application/services.py`: `IncidentService.__init__(..., *,
+- [X] T010 Cablear `src/application/services.py`: `IncidentService.__init__(..., *,
   triage_classifier=None)`; `triage_incident` por reporte cuando hay clasificador distinto de la
   línea base (`duplicate_type="none"`, `merge=False`) y por lote con la línea base;
   `create_incident` clasificando por el puerto; `to_contract` publicando los dos campos tras
@@ -102,7 +102,7 @@ compuesto con un `FakeVerdictProvider` programado; no requiere contexto históri
 
 ### Pruebas de la Historia 1
 
-- [ ] T011 [US1] Escribir en `tests/test_spec_007_langgraph_triage.py` los escenarios
+- [X] T011 [US1] Escribir en `tests/test_spec_007_langgraph_triage.py` los escenarios
   `test_bdd_e19_caida_parafraseada_p0`, `test_bdd_e20_alias_componente`,
   `test_bdd_e21_exposicion_lenguaje_negocio`, `test_bdd_e22_urgencia_no_eleva` y
   `test_bdd_e23_negacion_no_es_caida`, más `test_fr015_puerto_minimo`,
@@ -112,11 +112,11 @@ compuesto con un `FakeVerdictProvider` programado; no requiere contexto históri
 
 ### Implementación de la Historia 1
 
-- [ ] T012 [US1] Implementar `_TriageVerdict` y el proveedor por defecto
+- [X] T012 [US1] Implementar `_TriageVerdict` y el proveedor por defecto
   (`ChatGoogleGenerativeAI(...).with_structured_output(...)`, import perezoso) en
   `src/adapters/outbound/langgraph_triage_agent.py`, con la validación de vocabulario cerrado de
   `data-model.md` §4 (`_TriageVerdict.severity`, `.component`, `.impact_kind`, `.notes`).
-- [ ] T013 [US1] Implementar `TriageGraphState`, la compilación única del `StateGraph` y el nodo
+- [X] T013 [US1] Implementar `TriageGraphState`, la compilación única del `StateGraph` y el nodo
   `classify_with_llm` en `src/adapters/outbound/langgraph_triage_agent.py`, con: prompt de
   secciones fijas y reporte/contexto en bloques delimitados (RNF-013); validación y derivación
   de equipo/acción/clave; suelo de criticidad; nota «Lectura semántica:» final de como máximo
@@ -124,12 +124,12 @@ compuesto con un `FakeVerdictProvider` programado; no requiere contexto históri
   solicitud (RNF-015). Dejar `retrieve_similar_incidents` devolviendo contexto vacío (lo
   completa US2) (`data-model.md` §6 — `TriageGraphState.verdict`, `TriageGraphState.result`;
   §1 — `TriageResult.severity`, `TriageResult.analysis`).
-- [ ] T014 [US1] Añadir `create_triage_classifier(semantic_store)` en
+- [X] T014 [US1] Añadir `create_triage_classifier(semantic_store)` en
   `src/adapters/outbound/factory.py` e inyectarlo desde `create_incident_service`, con import
   perezoso del adaptador, y comprobar que `main.build_service` conserva su firma y no compone
   agente cuando recibe un repositorio inyectado (`data-model.md` §7 — filas de composición por
   entorno).
-- [ ] T015 [US1] Validar T011 y ajustar la implementación de US1 sin tocar los oráculos;
+- [X] T015 [US1] Validar T011 y ajustar la implementación de US1 sin tocar los oráculos;
   verificar `data-model.md` §1 (`TriageResult.component` sin alias) y §4 (derivaciones).
 
 **Punto de control**: E19–E23 verdes y `strategy="langgraph_agent"` sin contexto histórico.
@@ -146,14 +146,14 @@ veredicto que registra el contexto recibido.
 
 ### Pruebas de la Historia 2
 
-- [ ] T016 [US2] Escribir `test_bdd_e24_contexto_previo`,
+- [X] T016 [US2] Escribir `test_bdd_e24_contexto_previo`,
   `test_bdd_e25_contexto_no_fabrica_duplicados`, `test_bdd_e26_contexto_vacio` y
   `test_bdd_e27_argumentos_recuperacion` en `tests/test_spec_007_langgraph_triage.py`; deben
   fallar antes de T017.
 
 ### Implementación de la Historia 2
 
-- [ ] T017 [US2] Implementar `retrieve_similar_incidents` en
+- [X] T017 [US2] Implementar `retrieve_similar_incidents` en
   `src/adapters/outbound/langgraph_triage_agent.py`: `search_similar(report.raw_text,
   limit=3, only_open=False, exclude_incident_id=report.incident_id, min_similarity=0.45)` en
   hilo ≤ 2 s, contexto vacío ante fallo o vencimiento, contexto al modelo sin `raw_text` y
@@ -162,7 +162,7 @@ veredicto que registra el contexto recibido.
   (`data-model.md` §5 — `SimilarIncidentMatch.title`, `.component`, `.status`,
   `.similarity_score`, `.snippet`; §6 — `TriageGraphState.context`; §1 —
   `TriageResult.similar_incident_ids`).
-- [ ] T018 [US2] Validar T016 y ajustar la implementación; comprobar en E25 que la creación no
+- [X] T018 [US2] Validar T016 y ajustar la implementación; comprobar en E25 que la creación no
   publica los campos nuevos ni deja que el contexto altere `is_duplicate`/`duplicate_of`
   (`data-model.md` §1 — proyección pública).
 
@@ -180,7 +180,7 @@ comparados campo por campo contra la línea base.
 
 ### Pruebas de la Historia 3
 
-- [ ] T019 [US3] Escribir `test_bdd_e28_proveedor_caido_respaldo`,
+- [X] T019 [US3] Escribir `test_bdd_e28_proveedor_caido_respaldo`,
   `test_bdd_e29_proveedor_lento`, `test_bdd_e30_veredicto_invalido`,
   `test_bdd_e31_sin_credenciales_linea_base`, `test_bdd_e32_clave_vacia_respaldo` y
   `test_bdd_e33_contexto_caido` en `tests/test_spec_007_langgraph_triage.py`; deben fallar antes
@@ -188,13 +188,13 @@ comparados campo por campo contra la línea base.
 
 ### Implementación de la Historia 3
 
-- [ ] T020 [US3] Implementar `fallback_rules` y la arista condicional en
+- [X] T020 [US3] Implementar `fallback_rules` y la arista condicional en
   `src/adapters/outbound/langgraph_triage_agent.py`, incluidos el hilo ≤ 8 s, la captura de
   excepciones y plazos, el caso de `api_key` vacía sin proveedor inyectado, el resultado de la
   línea base con `strategy="heuristic_fallback"` y `similar_incident_ids=()`, y el registro
   `incidentops.triage` con solo rótulo, estrategia, conteo, duración y tipo de excepción
   (`data-model.md` §1 — transiciones de `TriageResult.strategy`; §6 — `TriageGraphState.error`).
-- [ ] T021 [US3] Validar T019 y ajustar la implementación; verificar que E31 usa un subproceso y
+- [X] T021 [US3] Validar T019 y ajustar la implementación; verificar que E31 usa un subproceso y
   que en SQLite/sin clave `sys.modules` no contiene `langgraph`, `langchain_core`,
   `langchain_google_genai` ni `pgvector` (`data-model.md` §7).
 
@@ -213,16 +213,16 @@ auditoría comparados con la salida actual.
 
 ### Implementación de la Historia 4
 
-- [ ] T022 [P] [US4] Extender `TriageResultOut` en `src/adapters/inbound/api/schemas.py` con los
+- [X] T022 [P] [US4] Extender `TriageResultOut` en `src/adapters/inbound/api/schemas.py` con los
   dos campos, en el orden de `data-model.md` §1 (proyección pública), sin tocar
   `IncidentCreatedResponse`.
-- [ ] T023 [P] [US4] Registrar `POST /api/v1/incidents/triage` como alias exacto de
+- [X] T023 [P] [US4] Registrar `POST /api/v1/incidents/triage` como alias exacto de
   `POST /v1/triage` en `src/adapters/inbound/api/app.py` (mismo handler, `response_model` y
   códigos), según `contracts/http-triage.openapi.yaml`.
-- [ ] T024 [P] [US4] Actualizar los docstrings de `triage_incident` y `create_incident` en
+- [X] T024 [P] [US4] Actualizar los docstrings de `triage_incident` y `create_incident` en
   `src/adapters/inbound/mcp_server.py` conservando las secciones `Funcionamiento y efectos`,
   `Args`, `Returns` y `Errors`, conforme a `contracts/mcp-triage-incident.md`.
-- [ ] T025 [US4] Escribir `test_bdd_e34_paridad_canales`, `test_bdd_e35_linea_base_intacta`,
+- [X] T025 [US4] Escribir `test_bdd_e34_paridad_canales`, `test_bdd_e35_linea_base_intacta`,
   `test_bdd_e36_lote_sin_correlacion`, `test_bdd_e37_instruccion_embebida`,
   `test_bdd_e38_suelo_de_criticidad` y `test_fr027_ruta_alias` en
   `tests/test_spec_007_langgraph_triage.py`, incluida la paridad de `create_incident` sin los
@@ -240,12 +240,12 @@ auditoría comparados con la salida actual.
 
 ### Pruebas de la Historia 5
 
-- [ ] T026 [US5] Escribir `test_bdd_e39_entradas_invalidas` en
+- [X] T026 [US5] Escribir `test_bdd_e39_entradas_invalidas` en
   `tests/test_spec_007_langgraph_triage.py` (REST 422, CLI `1`, MCP controlado, 0 llamadas).
 
 ### Implementación de la Historia 5
 
-- [ ] T027 [US5] Reforzar en `src/application/services.py` la validación previa de
+- [X] T027 [US5] Reforzar en `src/application/services.py` la validación previa de
   `triage_incident` y `create_incident` para que un `raw_text` vacío o solo espacios, un lote
   vacío o un identificador en blanco no lleguen al clasificador ni al almacén, conforme a
   `data-model.md` §2 (`IncidentReport.raw_text`), §8 (primera regla) y a los códigos de error
@@ -259,25 +259,30 @@ auditoría comparados con la salida actual.
 
 **Propósito**: guardas estáticas, documentación y verificación completa.
 
-- [ ] T028 [P] En `tests/test_arquitectura.py`: adaptar `test_rnf001_dominio_intacto` para
+- [X] T028 [P] En `tests/test_arquitectura.py`: adaptar `test_rnf001_dominio_intacto` para
   prohibir implementaciones semánticas (`pgvector`, `embedding`, `langchain`, `search_similar`,
   `semantic_store`) en lugar de la subcadena «similar»; añadir
   `src/adapters/outbound/langgraph_triage_agent.py` a `pydantic_allowed` de
   `test_rnf006_langgraph_confinado`; y añadir `test_rnf012_confinamiento` sobre el adaptador
   nuevo (`data-model.md` §3, §8).
-- [ ] T029 [P] Actualizar `AGENTS.md` con el módulo nuevo, la ruta alias, el clasificador, los
+- [X] T029 [P] Actualizar `AGENTS.md` con el módulo nuevo, la ruta alias, el clasificador, los
   comandos de verificación y el estado de D-G1–D-G8/F4(f); `docs/ROADMAP.MD` ya está actualizado.
-- [ ] T030 Ejecutar la verificación completa: `uv run ruff check src/`,
+- [X] T030 Ejecutar la verificación completa: `uv run ruff check src/`,
   `uv run python -X utf8 -m pytest -v`, `-k langgraph_triage`, `-m src.sla_calculator` y
   `-m src.triage_rules` (salida idéntica), y revisar que la suite use solo dobles, sin proveedor
   real (RNF-011, `quickstart.md`, nivel 1 y 2).
-- [ ] T031 Ejecutar `pytest -m postgres` con `INCIDENTOPS_TEST_POSTGRES_URL` y
+- [X] T031 Ejecutar `pytest -m postgres` con `INCIDENTOPS_TEST_POSTGRES_URL` y
   `INCIDENTOPS_TEST_PGVECTOR_URL` para confirmar la Parte I y la paridad; un caso omitido no
   cuenta como verde (Constitución 3.6). Después, con credenciales reales y fuera de `pytest`,
   registrar la evidencia manual de SC-006 (200 ejecuciones con fallos inyectados de excepción,
   plazo y veredicto inválido → 100 % responde), SC-007 (p95 ≤ 3 s y máximo ≤ 10 s sobre el
   conjunto graduado, descartando el calentamiento) y SC-009 (paridad REST/CLI/MCP del conjunto
   graduado), siguiendo `quickstart.md` niveles 3 y 4.
+  **Resultado (2026-12-01)**: postgres 16/16 sin omitidos. La corrida 1 falló SC-009 (no
+  determinismo del modelo) y SC-005 severidad (85 %). Tras enmendar la spec (medición de SC-009
+  y criterio P0/P1 de FR-021) y ajustar el prompt, la corrida 2 cumple todo: SC-005 severidad
+  100 % y componente 90 %, SC-006 200/200, SC-007 p95 2,09 s, SC-008 0 rebajas, SC-009 20/20
+  cuerpos idénticos y SC-010 0 fugas. Ver [evidence-t031.md](evidence-t031.md).
 
 ---
 

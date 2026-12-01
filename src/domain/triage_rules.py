@@ -22,7 +22,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Literal, Mapping, Optional, Sequence, Tuple
 
 from src.domain.models import (
     DuplicateType,
@@ -32,6 +32,10 @@ from src.domain.models import (
     TriageAction,
     TriageResult,
 )
+
+# Tipo de impacto que un clasificador externo puede declarar (spec 007 FR-021). Es la
+# única entrada con la que se deriva su clave de grupo (`group_key_for_impact`).
+ImpactKind = Literal["availability", "shared_performance", "none"]
 
 # ---------------------------------------------------------------------------
 # Umbrales de dominio (centralizados para no dispersar "números mágicos")
@@ -241,27 +245,60 @@ def decide_severity(s: IncidentSignals) -> SeverityDecision:
 # ---------------------------------------------------------------------------
 # (patrón, componente, equipo). El orden importa: lo más específico/crítico primero.
 _COMPONENT_ROUTES: Tuple[Tuple[str, str, TeamName], ...] = (
-    (r"pasarela|gateway de pagos|\bpago|\bcobr|tarjeta", "payment-gateway", "Backend-Core"),
+    (r"pasarela|gateway de pagos|payment-gateway|\bpago|\bcobr|tarjeta", "payment-gateway", "Backend-Core"),
     (r"postgres|mysql|base de datos|pool de conexiones|nodo primario|replica", "database-cluster", "Data-DBA"),
     (r"\bcuenta\b|ingresar|\blogin\b|contrasena|autentic|\bmfa\b", "auth-identity", "Security-IAM"),
     (r"certificado|\btls\b|\bssl\b", "infrastructure-tls", "Platform-SRE"),
 )
 
+# Rutas que no salen de un patrón de texto sino de las señales (ramas de `route_component`).
+_TENANT_ROUTE: Tuple[str, TeamName] = ("security-tenant-isolation", "Security-IAM")
+_COSMETIC_ROUTE: Tuple[str, TeamName] = ("frontend-ui", "Backend-Core")
+_EXPORT_ROUTE: Tuple[str, TeamName] = ("reporting-export", "Backend-Core")
+_PERFORMANCE_ROUTE: Tuple[str, TeamName] = ("application-performance", "Backend-Core")
+_UNCLASSIFIED_ROUTE: Tuple[str, TeamName] = ("unclassified", "Backend-Core")
+
+# Equipo de guardia por componente (Art. 1.9), derivado de las mismas rutas que usa
+# `route_component`: una sola fuente de verdad para reglas y agente (spec 007 FR-016).
+TEAM_BY_COMPONENT: Mapping[str, TeamName] = {
+    **{component: team for _, component, team in _COMPONENT_ROUTES},
+    **dict((_TENANT_ROUTE, _COSMETIC_ROUTE, _EXPORT_ROUTE, _PERFORMANCE_ROUTE, _UNCLASSIFIED_ROUTE)),
+}
+
+# Vocabulario cerrado de componentes canónicos que produce `route_component`.
+COMPONENT_CATALOG: Tuple[str, ...] = tuple(TEAM_BY_COMPONENT)
+
+# Alias de entrada → nombre canónico (spec 007 FR-028). El alias nunca se publica.
+COMPONENT_ALIASES: Mapping[str, str] = {"payments-gateway": "payment-gateway"}
+
+
+def normalize_component(value: str) -> str:
+    """Nombre de componente sin espacios circundantes, en minúsculas y sin alias (FR-028)."""
+    cleaned = value.strip().lower()
+    return COMPONENT_ALIASES.get(cleaned, cleaned)
+
+
+def _replace_component_aliases(normalized_text: str) -> str:
+    for alias, canonical in COMPONENT_ALIASES.items():
+        normalized_text = normalized_text.replace(alias, canonical)
+    return normalized_text
+
 
 def route_component(raw_text: str, s: IncidentSignals) -> Tuple[str, TeamName]:
-    t = _normalize(raw_text)
+    # FR-028/RNF-007: el alias de componente también se normaliza en el texto del lote.
+    t = _replace_component_aliases(_normalize(raw_text))
     if s.cross_tenant_exposure:
-        return "security-tenant-isolation", "Security-IAM"
+        return _TENANT_ROUTE
     for pattern, component, team in _COMPONENT_ROUTES:
         if _matches(pattern, t):
             return component, team
     if s.cosmetic_request:
-        return "frontend-ui", "Backend-Core"
+        return _COSMETIC_ROUTE
     if s.batch_operation and s.performance_complaint:
-        return "reporting-export", "Backend-Core"
+        return _EXPORT_ROUTE
     if s.performance_complaint:
-        return "application-performance", "Backend-Core"
-    return "unclassified", "Backend-Core"
+        return _PERFORMANCE_ROUTE
+    return _UNCLASSIFIED_ROUTE
 
 
 def decide_action(severity: SeverityLevel, component: str, s: IncidentSignals) -> TriageAction:
@@ -387,10 +424,30 @@ def group_key_for(component: str, signals: IncidentSignals) -> Optional[str]:
     La correlación por lote usa las mismas formas, pero solo las asigna con ≥ 2 miembros.
     """
     if signals.service_outage and component != "unclassified":
-        return f"{component.split('-')[0]}-availability"
+        return _availability_key(component)
     if component == "application-performance" and signals.high_data_volume:
         return PERFORMANCE_GROUP_KEY
     if component == "database-cluster" and signals.infra_saturated:
+        return PERFORMANCE_GROUP_KEY
+    return None
+
+
+def _availability_key(component: str) -> str:
+    return f"{component.split('-')[0]}-availability"
+
+
+def group_key_for_impact(component: str, impact_kind: ImpactKind) -> Optional[str]:
+    """Clave de grupo a partir del tipo de impacto declarado (spec 007 FR-022, Art. 1.11).
+
+    Mismas formas canónicas que `group_key_for`:
+
+    - `availability` sobre un componente clasificado → `<prefijo-componente>-availability`;
+    - `shared_performance` → `database-performance-investigation`;
+    - `none`, o `availability` sobre `unclassified` → `None`.
+    """
+    if impact_kind == "availability" and component != _UNCLASSIFIED_ROUTE[0]:
+        return _availability_key(component)
+    if impact_kind == "shared_performance":
         return PERFORMANCE_GROUP_KEY
     return None
 
@@ -477,27 +534,55 @@ def _correlate_performance(drafts: Sequence[_Draft]) -> None:
         ]
 
 
-def _build_result(d: _Draft) -> TriageResult:
-    s = d.signals
+def build_analysis(
+    signals: IncidentSignals,
+    severity: SeverityLevel,
+    component: str,
+    team: TeamName,
+    reason: str,
+    extra_notes: Sequence[str] = (),
+    *,
+    correlation_notes: Sequence[str] = (),
+    provisional: bool = False,
+) -> Tuple[str, ...]:
+    """Lista numerada del análisis con las reglas de redacción del dominio (spec 007 FR-016).
+
+    La usan el pipeline de reglas y cualquier otro clasificador (Art. 1.1): las trampas
+    léxicas salen siempre como «Nota léxica: …». `extra_notes` va al final, después del
+    enrutamiento. `correlation_notes` y `provisional` reproducen la salida del lote.
+    """
     steps: List[str] = [
-        f"Radio de afectación: {_blast_radius(s)}",
-        f"Impacto funcional: {_functional_impact(s)}",
-        f"Riesgo de seguridad/disponibilidad: {_security_availability_risk(s)}",
+        f"Radio de afectación: {_blast_radius(signals)}",
+        f"Impacto funcional: {_functional_impact(signals)}",
+        f"Riesgo de seguridad/disponibilidad: {_security_availability_risk(signals)}",
     ]
-    lexical = _lexical_note(s)
+    lexical = _lexical_note(signals)
     if lexical:
         steps.append(lexical)
-    if d.correlation_notes:
-        steps.append(f"Detección de duplicidad: {d.correlation_notes[0]}")
-        steps.extend(d.correlation_notes[1:])
+    if correlation_notes:
+        steps.append(f"Detección de duplicidad: {correlation_notes[0]}")
+        steps.extend(correlation_notes[1:])
     else:
         steps.append("Detección de duplicidad: no hay reportes que describan el mismo evento ni una causa raíz compartida.")
         steps.append("Decisión de agrupación: mantener como incidente independiente.")
-    provisional = " provisional" if d.decision.provisional else ""
-    steps.append(f"Severidad: {d.decision.severity}{provisional} por {d.decision.reason}")
-    steps.append(f"Enrutamiento: {d.component} → guardia {d.team}.")
+    marker = " provisional" if provisional else ""
+    steps.append(f"Severidad: {severity}{marker} por {reason}")
+    steps.append(f"Enrutamiento: {component} → guardia {team}.")
+    steps.extend(extra_notes)
+    return tuple(f"{i}. {step}" for i, step in enumerate(steps, start=1))
 
-    numbered = tuple(f"{i}. {step}" for i, step in enumerate(steps, start=1))
+
+def _build_result(d: _Draft) -> TriageResult:
+    numbered = build_analysis(
+        d.signals,
+        d.decision.severity,
+        d.component,
+        d.team,
+        d.decision.reason,
+        correlation_notes=d.correlation_notes,
+        provisional=d.decision.provisional,
+    )
+    provisional = " provisional" if d.decision.provisional else ""
     return TriageResult(
         incident_id=d.report.incident_id,
         severity=d.decision.severity,
@@ -533,6 +618,21 @@ def classify_incident(report: IncidentReport) -> TriageResult:
     draft = _classify_single(report)
     draft.group_key = group_key_for(draft.component, draft.signals)
     return _build_result(draft)
+
+
+class RuleBasedTriageClassifier:
+    """Clasificador de reglas: línea base y respaldo obligatorio (spec 007 FR-016, Art. 1.13).
+
+    Sin estado; satisface `TriageClassifierPort` por tipado estructural, sin importar la
+    capa de aplicación. Devuelve exactamente `classify_incident(report)` con
+    `strategy="heuristic"`.
+    """
+
+    def classify_incident(self, report: IncidentReport) -> TriageResult:
+        return classify_incident(report)
+
+    def __repr__(self) -> str:
+        return "RuleBasedTriageClassifier()"
 
 
 def classify_incident_report(incident_id: str, raw_text: str) -> TriageResult:

@@ -11,9 +11,11 @@ from __future__ import annotations
 import math
 import re
 import threading
+import time
 import zlib
 from dataclasses import replace
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from datetime import datetime
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from src.application.ports import (
     SNIPPET_MAX_LENGTH,
@@ -230,3 +232,132 @@ def _cosine(left: List[float], right: List[float]) -> float:
     dot = sum(a * b for a, b in zip(left, right))
     norm = math.sqrt(sum(a * a for a in left)) * math.sqrt(sum(b * b for b in right))
     return dot / norm if norm else 0.0
+
+
+# -- Agente de triaje (spec 007 Parte II) -----------------------------------------------
+
+
+class CountingIncidentRepository(InMemoryIncidentRepository):
+    """Repositorio en memoria que cuenta las llamadas a cada operación (spec 007 E39)."""
+
+    def __init__(self, incidents: Iterable[Incident] = ()) -> None:
+        super().__init__(incidents)
+        self.calls: Dict[str, int] = {}
+
+    def _count(self, name: str) -> None:
+        with self._lock:
+            self.calls[name] = self.calls.get(name, 0) + 1
+
+    @property
+    def total_calls(self) -> int:
+        return sum(self.calls.values())
+
+    def add_incident(self, incident: Incident) -> None:
+        self._count("add_incident")
+        super().add_incident(incident)
+
+    def get_incident(self, incident_id: str) -> Optional[Incident]:
+        self._count("get_incident")
+        return super().get_incident(incident_id)
+
+    def find_open_duplicates(self, duplicate_group_key: str, exclude_incident_id: str) -> Sequence[Incident]:
+        self._count("find_open_duplicates")
+        return super().find_open_duplicates(duplicate_group_key, exclude_incident_id)
+
+    def list_active_incidents(self, component: Optional[str] = None) -> Sequence[Incident]:
+        self._count("list_active_incidents")
+        return super().list_active_incidents(component)
+
+
+class RecordingSemanticSearch:
+    """Doble de `IncidentSemanticSearchPort` programado por la prueba (spec 007 E24–E27, E33).
+
+    `search_similar` registra sus argumentos y devuelve `matches` tal cual, **sin** aplicar
+    `limit` (así se comprueba el tope del agente); o lanza `raises`, o tarda `delay` s.
+    """
+
+    def __init__(
+        self,
+        matches: Sequence[SimilarIncidentMatch] = (),
+        *,
+        raises: Optional[BaseException] = None,
+        delay: float = 0.0,
+    ) -> None:
+        self._matches = list(matches)
+        self._raises = raises
+        self._delay = delay
+        self._lock = threading.Lock()
+        self.index_calls = 0
+        self.search_calls = 0
+        self.search_args: List[Dict[str, Any]] = []
+
+    def index_incident(self, incident_id: str, title: str, raw_text: str, component: str, status: str) -> None:
+        with self._lock:
+            self.index_calls += 1
+
+    def search_similar(
+        self,
+        query_text: str,
+        limit: int = 5,
+        only_open: bool = True,
+        exclude_incident_id: Optional[str] = None,
+        min_similarity: float = 0.45,
+    ) -> List[SimilarIncidentMatch]:
+        with self._lock:
+            self.search_calls += 1
+            self.search_args.append(
+                {
+                    "query_text": query_text,
+                    "limit": limit,
+                    "only_open": only_open,
+                    "exclude_incident_id": exclude_incident_id,
+                    "min_similarity": min_similarity,
+                }
+            )
+        if self._delay:
+            time.sleep(self._delay)
+        if self._raises is not None:
+            raise self._raises
+        return list(self._matches)
+
+
+VerdictFactory = Callable[[str, Optional[datetime], Sequence[SimilarIncidentMatch]], Any]
+
+
+class FakeVerdictProvider:
+    """Doble del proveedor de veredicto del agente de triaje (spec 007 «Escenarios», Parte II).
+
+    Recibe la misma entrada que el modelo real, `(raw_text, created_at, context)`, cuenta
+    sus llamadas y devuelve el veredicto programado (`verdict` o `respond(...)`), lanza
+    `raises` o tarda `delay` s antes de responder. Sin red ni credenciales.
+    """
+
+    def __init__(
+        self,
+        verdict: Any = None,
+        *,
+        respond: Optional[VerdictFactory] = None,
+        raises: Optional[BaseException] = None,
+        delay: float = 0.0,
+    ) -> None:
+        self._verdict = verdict
+        self._respond = respond
+        self._raises = raises
+        self._delay = delay
+        self._lock = threading.Lock()
+        self.calls = 0
+        self.received: List[Tuple[str, Optional[datetime], Tuple[SimilarIncidentMatch, ...]]] = []
+
+    def __call__(
+        self, raw_text: str, created_at: Optional[datetime], context: Sequence[SimilarIncidentMatch]
+    ) -> Any:
+        with self._lock:
+            self.calls += 1
+            self.received.append((raw_text, created_at, tuple(context)))
+        if self._delay:
+            time.sleep(self._delay)
+        if self._raises is not None:
+            raise self._raises
+        if self._respond is not None:
+            return self._respond(raw_text, created_at, context)
+        return self._verdict

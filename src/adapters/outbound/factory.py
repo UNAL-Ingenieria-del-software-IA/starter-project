@@ -11,7 +11,8 @@ se mueva a `src/main.py` (ver AGENTS.md).
 
 Los mensajes de error nombran el esquema, nunca la URL completa, porque la de PostgreSQL
 lleva credenciales (spec 004 RNF-003). Nunca se registran la URL ni la clave. LangGraph,
-LangChain y pgvector se importan solo en la rama que los usa (spec 007 RNF-005).
+LangChain y pgvector se importan solo en la rama que los usa (spec 007 RNF-005 y RNF-012):
+un proceso SQLite o sin clave no los carga.
 """
 
 from __future__ import annotations
@@ -31,8 +32,10 @@ from src.application.ports import (
     IncidentRepositoryPort,
     IncidentSemanticSearchPort,
     StoreUnavailableError,
+    TriageClassifierPort,
 )
 from src.application.services import IncidentService
+from src.domain.triage_rules import RuleBasedTriageClassifier
 
 DEFAULT_DATABASE_URL = "sqlite:///:memory:"
 _SQLITE_PREFIX = "sqlite:///"
@@ -163,6 +166,24 @@ def create_duplicate_detector(
     return LangGraphDuplicateDetector(repository, semantic_store, api_key=api_key, model=model)
 
 
+def create_triage_classifier(
+    semantic_store: Optional[IncidentSemanticSearchPort],
+) -> TriageClassifierPort:
+    """Clasificador de triaje según el entorno (spec 007 FR-026).
+
+    `LangGraphTriageAgent` (contexto pgvector, respaldo de reglas) solo con índice semántico
+    y `GEMINI_API_KEY` no vacía; en otro caso `RuleBasedTriageClassifier`. El agente se
+    importa solo en esa rama y no abre red al construirse. `GEMINI_MODEL` fija el modelo.
+    """
+    api_key = _gemini_api_key()
+    if semantic_store is None or not api_key:
+        return RuleBasedTriageClassifier()
+    from src.adapters.outbound.langgraph_triage_agent import DEFAULT_CHAT_MODEL, LangGraphTriageAgent
+
+    model = (os.environ.get("GEMINI_MODEL") or "").strip() or DEFAULT_CHAT_MODEL
+    return LangGraphTriageAgent(semantic_store, RuleBasedTriageClassifier(), api_key=api_key, model=model)
+
+
 def create_incident_service(
     now: Optional[datetime] = None,
     id_generator: Optional[IncidentIdGeneratorPort] = None,
@@ -171,11 +192,11 @@ def create_incident_service(
 ) -> IncidentService:
     """Arma `IncidentService` según el entorno (spec 007 FR-014).
 
-    | Entorno | Repositorio | `semantic_store` | Detector |
-    |---|---|---|---|
-    | `postgresql://…` + `GEMINI_API_KEY` | PostgreSQL | pgvector | `LangGraphDuplicateDetector` |
-    | `postgresql://…` sin clave | PostgreSQL | — | `HeuristicDuplicateDetector` |
-    | SQLite (por defecto o archivo) | SQLite | — | `HeuristicDuplicateDetector` |
+    | Entorno | Repositorio | `semantic_store` | Detector | Clasificador |
+    |---|---|---|---|---|
+    | `postgresql://…` + `GEMINI_API_KEY` | PostgreSQL | pgvector | `LangGraphDuplicateDetector` | `LangGraphTriageAgent` |
+    | `postgresql://…` sin clave | PostgreSQL | — | `HeuristicDuplicateDetector` | `RuleBasedTriageClassifier` |
+    | SQLite (por defecto o archivo) | SQLite | — | `HeuristicDuplicateDetector` | `RuleBasedTriageClassifier` |
 
     Raises:
         ValueError: si `DATABASE_URL` no es soportada (solo nombra el esquema).
@@ -190,4 +211,5 @@ def create_incident_service(
         id_generator if id_generator is not None else RandomHexIdGenerator(),
         create_duplicate_detector(repository, semantic_store),
         semantic_store=semantic_store,
+        triage_classifier=create_triage_classifier(semantic_store),
     )
