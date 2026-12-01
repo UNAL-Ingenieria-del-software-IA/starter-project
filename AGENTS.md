@@ -3,7 +3,7 @@
 IncidentOps: Python 3.10 + `uv`. Runtime deps: `tiktoken` (context audits) plus `fastapi`,
 `uvicorn`, `pydantic`, `typer` (H001 inbound channels) and `psycopg[binary]` (H004
 PostgreSQL adapter, ADR-004) and `mcp[cli]` (MCP channel, no ADR yet — see below) and
-`pgvector`, `langchain-google-genai`, `langgraph` (spec 006, no ADR yet — see below); dev:
+`pgvector`, `langchain-google-genai`, `langgraph` (spec 007, no ADR yet — see below); dev:
 `pytest`, `httpx`, `ruff`.
 This is a Week 1 ISIA teaching repo. Code, docstrings, CLI output, and docs are in Spanish — match that.
 
@@ -44,24 +44,30 @@ decided on 2026-11-29 to implement it without waiting for the ADR (D-G1–D-G3 i
 `specs/006-semantic-duplicate-detection/spec.md`). Until an ADR covers them, F4 (f) is not
 met for spec 006. `langgraph` is used since spec 007.
 
-**Open governance deviation (spec 007, LangGraph verification):**
-`specs/007-langgraph-duplicate-verification/spec.md` (E1–E18, written before the code;
-`tests/test_spec_007_langgraph_duplicates.py`) carries four deviations:
-- an LLM verifier that sends incident text to a Google chat model (D-G4, widens D-G2);
-- `factory.create_incident_service()` reading the environment and assembling
-  `IncidentService` outside `src/main.py`, against Art. 2.8/III.5 (D-G5, user decision of
-  2026-11-29);
-- Pydantic in `src/adapters/outbound/`, against T2 (D-G6);
-- a sixth MCP tool, which amends spec 005's tool list.
+**Open governance deviation (spec 007, agentes LangGraph):**
+`specs/007-langgraph-agents/spec.md` fusiona la verificación de duplicados (Parte I, E1–E18,
+ya implementada en `tests/test_spec_007_langgraph_duplicates.py`) y el triaje agéntico
+(Parte II, E19–E39, pendiente; su prueba será `tests/test_spec_007_langgraph_triage.py`). Las
+dos partes comparten estas desviaciones (D-G1–D-G8 en el spec):
+- un verificador LLM que envía texto de incidentes a un modelo de chat de Google (D-G4, amplía
+  D-G2), y en la Parte II también el `raw_text` del reporte;
+- `factory.create_incident_service()` leyendo el entorno y ensamblando `IncidentService` fuera
+  de `src/main.py`, contra Art. 2.8/III.5 (D-G5, decisión del usuario del 2026-11-29,
+  extendida por la Parte II);
+- Pydantic en `src/adapters/outbound/`, contra T2 (D-G6);
+- `langgraph` y `langchain-google-genai` sin el ADR de stack (D-G7);
+- una sexta herramienta MCP, que enmienda la lista de spec 005;
+- una ruta alias `POST /api/v1/incidents/triage` y el alias de componente `payments-gateway`,
+  que duplican superficie pública (D-G8, decisión del usuario del 2026-11-30).
 
-Until an ADR covers them, F4 (f) is not met for spec 007.
+Hasta que un ADR cubra todo esto, F4 (f) no se cumple para spec 007.
 
 ## Commands (run from the repo root)
 
 ```bash
 uv sync                                                      # behind the local TLS proxy: uv sync --system-certs
 uv run ruff check src/                                       # lint + hexagonal boundaries (TID251/TID252), run first
-uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12, spec 007 E1–E18) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
+uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12, spec 007 E1–E18 = Parte I) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
 uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below); spec 006 E10–E12 also need the `vector` extension (INCIDENTOPS_TEST_PGVECTOR_URL, else the postgres URL; db-test has it)
 uv run python -X utf8 -m pytest -v -m docker                 # needs Docker + Compose v2; isolated projects, slow (~minutes)
 uv run python -X utf8 -m src.sla_calculator                  # SLA regression: 12 assertions, exits 1 on failure

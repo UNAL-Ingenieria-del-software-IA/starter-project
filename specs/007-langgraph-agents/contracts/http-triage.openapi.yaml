@@ -1,0 +1,185 @@
+openapi: 3.1.0
+info:
+  title: IncidentOps — contrato de triaje (H005)
+  version: 4.0.0
+  description: >
+    Contrato aditivo del triaje. `POST /api/v1/incidents/triage` es un alias exacto de
+    `POST /v1/triage`: mismo esquema de entrada, mismo cuerpo de salida, mismos códigos y
+    mismo sobre de error (FR-027). El contrato de creación no cambia.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /v1/triage:
+    post:
+      operationId: triageIncidents
+      summary: Clasifica uno o más reportes sin guardarlos.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriageRequest'
+      responses:
+        '200':
+          description: Resultado del triaje, uno por reporte de entrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TriageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/incidents/triage:
+    post:
+      operationId: triageIncidentsAlias
+      summary: Alias exacto de POST /v1/triage.
+      description: >
+        Mismo handler, mismo esquema y mismos códigos. No añade ni quita campos.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriageRequest'
+      responses:
+        '200':
+          description: Idéntico a POST /v1/triage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TriageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  schemas:
+    TriageRequest:
+      type: object
+      additionalProperties: false
+      required: [reports]
+      properties:
+        reports:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ReportIn'
+    ReportIn:
+      type: object
+      additionalProperties: false
+      required: [raw_text]
+      properties:
+        raw_text:
+          type: string
+          description: Texto libre; no vacío ni solo espacios.
+        created_at:
+          type: string
+          format: date-time
+          description: ISO 8601; sin zona se interpreta como hora de Bogotá.
+    TriageResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/TriageResultOut'
+    TriageResultOut:
+      type: object
+      additionalProperties: false
+      required:
+        - severity
+        - component
+        - recommended_team
+        - action
+        - duplicate_type
+        - duplicate_group_key
+        - merge
+        - analysis
+        - strategy
+        - similar_incident_ids
+      properties:
+        severity:
+          type: string
+          enum: [P0, P1, P2, P3]
+        component:
+          type: string
+          description: Componente canónico; `payments-gateway` nunca se publica.
+        recommended_team:
+          type: string
+          enum: [Backend-Core, Platform-SRE, Data-DBA, Security-IAM]
+        action:
+          type: string
+        duplicate_type:
+          type: string
+          enum: [none, exact_duplicate, recurrence, related_incidents]
+        duplicate_group_key:
+          type: [string, 'null']
+        merge:
+          type: boolean
+        analysis:
+          type: array
+          items:
+            type: string
+        strategy:
+          type: string
+          enum: [heuristic, langgraph_agent, heuristic_fallback]
+          description: >
+            `heuristic` sin agente compuesto; `langgraph_agent` si el agente decidió;
+            `heuristic_fallback` si el agente estaba compuesto y actuó el respaldo.
+        similar_incident_ids:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+          description: >
+            Ids del contexto entregado al modelo, en orden de similitud. `[]` sin agente o
+            con respaldo. Nunca ids inventados.
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            field:
+              type: [string, 'null']
+  responses:
+    BadRequest:
+      description: JSON inválido o campo reservado.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    MethodNotAllowed:
+      description: Método no admitido.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnprocessableEntity:
+      description: Entrada inválida (lote vacío o `raw_text` vacío).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InternalError:
+      description: Fallo inesperado; el mensaje solo nombra el tipo.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'

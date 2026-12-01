@@ -1,6 +1,6 @@
 # ADR-007: Clasificación de triaje detrás de un puerto, con agente LangGraph y reglas deterministas como respaldo
 
-- **Estado**: Propuesto
+- **Estado**: Aceptado
 - **Fecha**: 2026-11-30
 - **Autor(es)**: Equipo de Ingeniería IncidentOps
 - **Reemplaza a**: ADR-003 §3, parcialmente (el pipeline de reglas del dominio deja de ser el
@@ -212,7 +212,8 @@ de sí mismo; el proveedor externo solo es alcanzable desde `adapters/outbound`.
   - **Determinismo condicional.** Misma entrada deja de implicar mismo resultado cuando el
     agente está compuesto; el Art. 1.3 debe enmendarse para distinguir el núcleo
     (siempre determinista) de la composición. Hasta esa enmienda, este ADR no puede pasar
-    a Aceptado sin abrir una desviación como las de H003 y spec 006/007.
+    a Aceptado sin abrir una desviación como las de H003 y spec 006/007. (La enmienda llegó
+    con la Constitución 4.0.0 —Art. 1.3 y Principio VI—, y por eso el ADR se aceptó.)
   - **Dos verdades posibles por reporte.** Reglas y agente pueden discrepar; un mismo
     incidente puede recibir severidades distintas según la configuración del entorno, y
     la paridad entre canales solo se garantiza dentro de una misma composición.
