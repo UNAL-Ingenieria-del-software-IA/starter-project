@@ -225,3 +225,5 @@ __marimo__/
 .streamlit/secrets.toml
 
 .mcp.json
+# Reportes de evals/inspect_eval.py (spec 010): contienen títulos y raw_text de incidentes
+evals/reports/
