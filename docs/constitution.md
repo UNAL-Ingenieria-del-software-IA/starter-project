@@ -8,7 +8,9 @@
 - **Decisiones que la sustentan**: `docs/adr/0003-arquitectura-hexagonal.md` (topología);
   `docs/adr/0005-incidente-activo-distinto-de-resuelto.md` (definición de activo, Art. 1.10);
   `docs/adr/004-persistencia-postgresql-y-runtime-contenedores.md` (persistencia dual y
-  runtime en contenedores, Art. 2.6 y 3.2).
+  runtime en contenedores, Art. 2.6 y 3.2);
+  `docs/adr/008-plataforma-evaluacion-agentes-mlflow-autohospedado.md` (evaluación de
+  agentes, Art. 3.8).
 
 ---
 
@@ -153,6 +155,21 @@ de `domain/`; (e) ADR y documentación actualizados.
 sigue siendo la guía operativa de comandos y mapa de código; esta Constitución manda en
 lo normativo.
 
+3.8 **Evaluación de agentes (ADR-008).** Rige el Principio VII de
+`.specify/memory/constitution.md` (4.1.0). En síntesis:
+
+- todo código de evaluación vive en `evals/`, fuera de `src/`, y `src/` nunca lo importa;
+- `mlflow` está vetado por Ruff (`TID251`) en `src/domain/`, `src/application/` y
+  `src/adapters/inbound/`, y se confina a `evals/` y `tests/`;
+- las evaluaciones corren contra los contenedores del perfil `eval` (`db-eval`, `mlflow`),
+  en el loopback, sin tocar nunca la base operativa `db`;
+- cada evaluación combina scorers deterministas sobre contratos estructurados con un
+  juez LLM-as-a-Judge cuyo modelo se parametriza con `GEMINI_JUDGE_MODEL`;
+- exige pruebas unitarias 100 % offline en `tests/` y una auditoría periódica del juez
+  contra juicio humano.
+
+`evals/` es la única excepción reconocida al Art. 2.8.
+
 ## Artículo 4 — Vigencia y enmienda
 
 4.1 Toda enmienda requiere cambio explícito de este archivo, ADR aceptado y
@@ -169,3 +186,9 @@ sin el ADR que exige el Art. 4.1, junto con la versión 3.0.0 de
 (Art. 3.7); sus filas sobre `find_open_duplicates` y el catálogo quedan desplazadas por
 esta Constitución hasta que un ADR las reemplace. Mientras tanto, el Art. 3.6 (e) no se
 cumple para H003.
+
+4.4 **Desviación abierta: stack de evaluación sin ADR de stack (2026-12-09).** El Art. 3.8
+y la versión 4.1.0 de `.specify/memory/constitution.md` se apoyan en ADR-008, aceptado el
+2026-12-09, así que cumplen el Art. 4.1. ADR-008 no registra la dependencia `mlflow` ni el
+envío de texto de incidentes al juez (D-G10, D-G11), que siguen pendientes del ADR de stack
+(Art. 3.2). Mientras tanto, el Art. 3.6 (e) no se cumple para las specs 008–012.

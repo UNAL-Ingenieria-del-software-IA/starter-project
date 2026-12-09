@@ -96,6 +96,29 @@ trazas sin evaluaciones (autolog de embeddings de Gemini) y marca «sin `predict
 cuya evaluación quedó en otra traza (corridas anteriores a `7e81908`). Hasta que el ADR de
 stack lo cubra, F4 (f) no se cumple para spec 010.
 
+**Open governance deviation (constitución 4.1.0, evaluación de agentes; ADR-008 aceptado):** el Principio VII
+de `.specify/memory/constitution.md` y el Art. 3.8 de `docs/constitution.md` fijan estas
+reglas para la evaluación de agentes:
+- el código vive en `evals/` (única excepción reconocida a la raíz de composición) y `src/`
+  nunca lo importa;
+- `mlflow` está vetado por TID251 en `src/domain/`, `src/application/` y
+  `src/adapters/inbound/` (no quitar esos vetos sin enmienda), y se confina a `evals/` y
+  `tests/`;
+- las evaluaciones corren solo contra el perfil `eval` (`db-eval`, `mlflow`, en el
+  loopback), nunca contra `db`;
+- se combinan scorers deterministas sobre contratos con un juez parametrizado por
+  `GEMINI_JUDGE_MODEL`, que nunca sustituye las métricas exactas;
+- las pruebas en `tests/` son 100 % offline (las que llaman al proveedor o a MLflow llevan
+  el marcador `eval`);
+- el juez se audita periódicamente contra juicio humano: la tasa de acuerdo se registra en
+  la spec de evaluación, no solo en `evals/reports/`. Sin auditoría vigente, la métrica del
+  juez es informativa.
+
+La enmienda se apoya en ADR-008, **aceptado** el 2026-12-09, así que cumple la Enmienda (2)
+y el Art. 4.1. Lo que sigue abierto es D-G10/D-G11 (`mlflow`, egreso al juez), pendiente del
+ADR de stack. Hasta entonces, F4 (f) no se cumple para las specs 008–012, y cada cambio en
+`evals/` debe cumplir F4 (g).
+
 ## Commands (run from the repo root)
 
 ```bash
@@ -221,6 +244,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
 - `src/incident_repository.py` — benchmark harness only (spec 002 SC-001, spec 004 SC-005). It composes `SQLiteIncidentRepository` (or `create_repository(--database-url)`) + `IncidentService` + `FixedClock`, seeds synthetic incidents via `save_incident`, runs `vacuum_analyze()` on PostgreSQL, and prints the average and p95 with and without a filter. It contains no SQL; persistence lives in `src/adapters/outbound/`.
 - Runtime files: `Dockerfile` (`python:3.12-slim`, `uv` 0.13.8, `uv sync --frozen --no-dev --no-install-project`, non-root UID 10001, `uvicorn … --host 0.0.0.0`), `.dockerignore`, `docker-compose.yml` (`db` with `initdb --locale=C`, `pgdata` volume, `pg_isready`, image `pgvector/pgvector:pg16`, published on loopback `${DB_HOST_PORT:-5433}` so the local MCP server can share it; `api` with `service_healthy`, a Python `/health` healthcheck and loopback-only publish; `db-test` under profile `test`, same image). Docker tests give each isolated project free `API_HOST_PORT`/`DB_HOST_PORT`, so they coexist with a running runtime.
 - `evals/` (spec 008, outside `src/` and its Ruff boundaries) — `seed_corpus.py`: `EVAL_DATABASE_URL` guard (`postgresql://`, `dbname` ending in `_eval`, case-sensitive, never equal to `DATABASE_URL` by string or `(host, port, dbname)`; never falls back to `DATABASE_URL`), `reset_eval_tables` (re-checks the guard, constant `TRUNCATE` of `incidents`/`incident_embeddings` only if they exist, keeps `sla_policies`), `load_eval_corpus` (frozen metadata of 8 canonical ids; `INC-1006`/`INC-1008` validated but excluded as duplicate queries; `eval_fixture_invalid` otherwise), `seed_eval_corpus` (injectable: `save_incident` upsert, then `index_incident`) and `prepare_eval_environment` (health probe **before** reset, so the demo `INC-2001…2008` seeded on init is wiped). `load_seed_corpus` is an alias of `load_eval_corpus` (spec 011). Errors are `EvalSeedError(code, message, field)` (also a `ValueError` since spec 011), printed as `error [code] field: message`, never with the URL or key.
+- `evals/` as a whole is governed by constitution Principle VII (4.1.0) / `docs/constitution.md` Art. 3.8: isolated `eval` profile, dual scorers + judge, offline tests, periodic human audit of the judge.
 - `evals/inspect_eval.py` (spec 010) — read-only MLflow inspector: `load_experiment_report` (I/O), pure `select_latest_runs`/`latest_metrics`/`is_evaluation_trace`/`case_from_trace` and pure `render_experiment_markdown(experiment_name, runs)`; own `InspectEvalError` (same `[code] field: message` format as `EvalSeedError`, which it can't import without psycopg). Redefines `EXPERIMENT_NAME`/`DEFAULT_TRACKING_URI`/`TRACKING_URI_ENV`; E12 asserts they match `run_dedup_eval`.
 - `src/context_audit.py` — AST-based LSP emulation plus `tiktoken` token counting (scans `src/` recursively).
 

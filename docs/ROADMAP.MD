@@ -3,7 +3,7 @@
 Roadmap de producto y operaciones. Cada hito indica **qué capacidad gana el producto**, no cómo se implementa.
 Los detalles técnicos (interfaces, contratos, esquemas, dependencias) se definen por ADR cuando el hito se prioriza.
 
-Los hitos son incrementales: H001 → H002 → H003 → H004 → H005.
+Los hitos son incrementales: H001 → H002 → H003 → H004 → H005 → H006.
 
 | Hito | Tema | Persistencia | Canales |
 |------|------|--------------|---------|
@@ -12,6 +12,7 @@ Los hitos son incrementales: H001 → H002 → H003 → H004 → H005.
 | H003 | Ciclo de vida, duplicados y SLA | Sí | Web y terminal |
 | H004 | Persistencia dedicada y contenedores | Relacional dedicada | Servicio |
 | H005 | Agentes LangGraph con respaldo determinista | Lectura (historial) | Web, terminal y MCP |
+| H006 | Evaluación sistemática de agentes | Base de evaluación aislada | Desarrollo (sin canal nuevo) |
 
 ---
 
@@ -104,6 +105,24 @@ Los hitos son incrementales: H001 → H002 → H003 → H004 → H005.
 
 ---
 
+## H006 — Evaluación sistemática de agentes
+
+**Objetivo.** Medir, de forma reproducible y comparable, si los agentes superan al motor determinista antes de confiar en ellos.
+
+**Capacidades**
+- Ejecutar una suite de evaluación sobre un corpus de referencia fijo, en una base aislada que nunca toca los datos operativos.
+- Comparar el motor determinista y los agentes con las mismas métricas exactas (aciertos de duplicados, severidad y componente).
+- Calificar la calidad de las justificaciones con un juez automático, además de las métricas exactas.
+- Registrar cada corrida en una plataforma de evaluación autohospedada en contenedores, consultable después sin volver a ejecutar.
+
+**Terminado cuando**
+- Dos corridas sobre el mismo corpus producen las mismas métricas exactas.
+- Cada estrategia tiene su resultado comparable lado a lado en la plataforma.
+- La evaluación no puede ejecutarse contra la base operativa.
+- La suite funciona sin red con dobles de prueba; solo el juez y los agentes reales requieren proveedor externo.
+
+---
+
 ## Fuera de alcance de este documento
 
 Rutas o contratos de interfaz, esquemas de datos, librerías y tecnologías concretas, autenticación y autorización, multi-equipo o multi-cliente, alta disponibilidad y escalado horizontal. Se definirán cuando cada hito se priorice.
@@ -114,3 +133,4 @@ Rutas o contratos de interfaz, esquemas de datos, librerías y tecnologías conc
 - Qué se considera «equivalente» para efectos de duplicados.
 - Si el cierre de un incidente fuera de plazo genera una alerta propia.
 - Si lo desplegado en H004 reemplaza al entorno de demostración o convive con él.
+- Qué umbral de mejora sobre el motor determinista justifica activar un agente por defecto.
