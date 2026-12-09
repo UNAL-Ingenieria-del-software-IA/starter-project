@@ -115,10 +115,11 @@ _RESET_CONNECT_OPTIONS: Dict[str, Any] = {
 }
 
 
-class EvalSeedError(RuntimeError):
+class EvalSeedError(RuntimeError, ValueError):
     """Fallo de configuración o infraestructura del corpus. Nunca cita el DSN ni la clave.
 
-    `str(error)` sigue el formato `[<código>] <campo>: <mensaje>` (RNF-009).
+    `str(error)` sigue el formato `[<código>] <campo>: <mensaje>` (RNF-009). También es
+    `ValueError` (spec 011 FR-004): una URL de evaluación inválida es un valor inválido.
     """
 
     def __init__(self, code: str, message: str, field: str = "") -> None:
@@ -321,6 +322,10 @@ def load_eval_corpus(sample_path: Path = DEFAULT_SAMPLE_PATH) -> Tuple[CorpusInc
         )
         corpus.append(CorpusIncident(incident=incident, raw_text=raw_text))
     return tuple(corpus)
+
+
+# Alias público (spec 011 FR-003): la misma función, no un envoltorio.
+load_seed_corpus = load_eval_corpus
 
 
 # -- Siembra (FR-007) -------------------------------------------------------------------

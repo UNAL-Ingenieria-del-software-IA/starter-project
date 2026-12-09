@@ -462,7 +462,7 @@ CANONICAL_IDS: tuple[str, ...] = (
 EXCLUDED_IDS: tuple[str, ...] = ("INC-1006", "INC-1008")
 DEFAULT_SAMPLE_PATH: Path  # <repo>/data/sample_incidents.json, resuelto desde el módulo
 
-class EvalSeedError(RuntimeError):
+class EvalSeedError(RuntimeError, ValueError):  # ValueError: enmienda de spec 011 FR-004
     """Fallo de configuración o infraestructura del corpus. Nunca cita el DSN ni la clave."""
 
 @dataclass(frozen=True)
@@ -474,6 +474,7 @@ def resolve_eval_database_url(environ: Mapping[str, str] | None = None) -> str: 
 def assert_safe_eval_dsn(eval_dsn: str, *, database_url: str | None = None) -> None: ...
 def reset_eval_tables(eval_dsn: str) -> tuple[str, ...]: ...
 def load_eval_corpus(sample_path: Path = DEFAULT_SAMPLE_PATH) -> tuple[CorpusIncident, ...]: ...
+load_seed_corpus = load_eval_corpus  # alias, enmienda de spec 011 FR-003 (2026-12-08)
 def seed_eval_corpus(
     repository: IncidentRepositoryPort,
     semantic_store: IncidentSemanticSearchPort | None = None,
