@@ -9,6 +9,7 @@ dependencies = [
     "langchain-google-genai>=4.4.3",
     "langgraph>=1.2.24",
     "mcp[cli]>=2.3.0",
+    "mlflow>=3.14.0",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
@@ -35,6 +36,7 @@ testpaths = ["tests"]
 markers = [
     "postgres: necesita una base PostgreSQL de pruebas en INCIDENTOPS_TEST_POSTGRES_URL (spec 004)",
     "docker: necesita Docker con Compose v2 (spec 004)",
+    "eval: necesita db-eval (EVAL_DATABASE_URL, base *_eval) y GEMINI_API_KEY; se salta si faltan (spec 008)",
 ]
 
 # Fronteras estáticas (Constitución, Principio IV). Las capas `domain`, `application` y

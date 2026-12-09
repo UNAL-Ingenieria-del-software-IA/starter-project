@@ -20,10 +20,15 @@ FORBIDDEN_ROOTS = {
     "fastapi", "starlette", "pydantic", "typer", "click", "uvicorn", "httpx",
     # Búsqueda semántica (spec 006 RNF-003): solo en src/adapters/outbound/ y tests/.
     "pgvector", "langchain_core", "langchain_google_genai", "langgraph",
+    # Código de evaluación (MLflow): nunca en las capas del negocio.
+    "mlflow",
 }
 
 # Raíces que un canal de entrada tampoco importa (Art. 2.4 y 2.8; spec 006 RNF-003).
-INBOUND_FORBIDDEN_ROOTS = {"sqlite3", "psycopg", "pgvector", "langchain_core", "langchain_google_genai", "langgraph"}
+INBOUND_FORBIDDEN_ROOTS = {
+    "sqlite3", "psycopg", "pgvector", "langchain_core", "langchain_google_genai", "langgraph",
+    "mlflow",
+}
 
 # Prefijos `src.*` permitidos por capa (dirección adapters → application → domain).
 ALLOWED_SRC_PREFIXES = {

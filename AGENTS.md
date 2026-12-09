@@ -64,12 +64,33 @@ dos partes comparten estas desviaciones (D-G1–D-G8 en el spec):
 Hasta que el ADR de stack cubra todo esto, F4 (f) no se cumple para spec 007 (ADR-007 no
 basta: no registra las dependencias ni el egreso de datos).
 
+**Open governance deviation (spec 008, corpus de evaluación):** `evals/seed_corpus.py`
+compone `PostgresIncidentRepository` + `PgVectorIncidentSemanticStore` fuera de
+`src/main.py` (D-G9, Art. 2.8/III.5), y `mlflow` está en `pyproject.toml` y en el perfil
+`eval` de `docker-compose.yml` sin ADR de stack (D-G10, Art. 3.2/T5; este corte no lo
+importa). `evals/` es un paquete de desarrollo fuera de la topología hexagonal: solo importa
+superficies públicas de `src/` y `src/` nunca lo importa (`test_fr001_paquete_fuera_de_src`).
+`INC-1001` lleva en el corpus la clave `payments-gateway:http-502-outage` (decisión del
+usuario del 2026-12-08); es un dato del corpus, no una clave del dominio (Art. 1.11 sigue
+dando `payment-availability`). Hasta que el ADR de stack lo cubra, F4 (f) no se cumple para
+spec 008.
+
+**Open governance deviation (spec 009, evaluación MLflow de duplicados):**
+`evals/run_dedup_eval.py` y `evals/scorers/` (`specs/009-dedup-mlflow-evals/spec.md`) importan
+`mlflow` por primera vez (activa D-G10), componen repositorio, tienda pgvector y ambos
+detectores fuera de `src/main.py` (amplía D-G9) y, por D-G11, las trazas de MLflow guardan
+títulos y `raw_text` en el servidor local `mlflow`, y el juez `dedup_rationale_groundedness`
+los envía a Gemini (proveedor nativo `gemini:/` de MLflow 3.18, sin `litellm`). `predict_fn`
+llama al detector sin guardar ni indexar la consulta; la estrategia sale de envoltorios de
+registro (`llm_verified` se publica como `langgraph_semantic_agent`) y el `rationale` es una
+plantilla determinista. Hasta que el ADR de stack lo cubra, F4 (f) no se cumple para spec 009.
+
 ## Commands (run from the repo root)
 
 ```bash
 uv sync                                                      # behind the local TLS proxy: uv sync --system-certs
 uv run ruff check src/                                       # lint + hexagonal boundaries (TID251/TID252), run first
-uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12, spec 007 E1–E18 = Parte I, E19–E39 = Parte II) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
+uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12, spec 007 E1–E18 = Parte I, E19–E39 = Parte II, spec 008 offline) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
 uv run python -X utf8 -m pytest -v -k langgraph_triage       # spec 007 Parte II only (agente de triaje, 100 % offline con dobles)
 uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below); spec 006 E10–E12 also need the `vector` extension (INCIDENTOPS_TEST_PGVECTOR_URL, else the postgres URL; db-test has it)
 uv run python -X utf8 -m pytest -v -m docker                 # needs Docker + Compose v2; isolated projects, slow (~minutes)
@@ -84,6 +105,10 @@ uv run uvicorn src.main:app --host 127.0.0.1 --port 8080     # POST /v1/triage (
 uv run python -X utf8 -m src.adapters.inbound.mcp_server     # MCP over stdio: tools triage_incident, create_incident, get_active_incidents_summary, evaluate_incident_sla, check_health, search_similar_incidents (MCP only, spec 007)
 docker compose up -d --build --wait                          # runtime: db (pgvector/pgvector:pg16, volume pgdata, loopback 127.0.0.1:${DB_HOST_PORT:-5433}) + api on 127.0.0.1:${API_HOST_PORT:-8080}
 docker compose --profile test up -d --wait db-test           # disposable test DB on 127.0.0.1:55432 (tmpfs); then INCIDENTOPS_TEST_POSTGRES_URL=postgresql://incidentops:incidentops@127.0.0.1:55432/incidentops
+docker compose --profile eval up -d --wait db-eval           # base de evaluación aislada: 127.0.0.1:5434, base incidentops_eval (spec 008)
+uv run --env-file .env python -X utf8 -m evals.seed_corpus  # reinicia db-eval y siembra/indexa INC-1001…1010 menos 1006/1008; exit 0/1
+uv run --env-file .env python -X utf8 -m pytest -v -m eval  # spec 008 E7–E11, E20 y spec 009 E19: necesita db-eval + GEMINI_API_KEY (llama a Gemini; E19 además el servidor mlflow); TRUNCA y DROPea tablas de db-eval
+uv run --env-file .env python -X utf8 -m evals.run_dedup_eval [--skip-judge]  # spec 009: siembra db-eval y corre dedup_heuristic_baseline + dedup_langgraph_agent en el experimento incidentops-dedup-evals (MLFLOW_TRACKING_URI, por defecto http://localhost:5000); exit 0/1
 uv run python -X utf8 -m src.context_audit --symbol evaluate_sla_status
 uv run python -X utf8 -m src.context_audit --compare-formats
 uv run python -X utf8 -m src.incident_repository --records 2000 --iterations 2   # quick benchmark smoke (SC-001: --records 20000 --iterations 20; add --database-url <postgresql://…> for SC-005 on a disposable DB)
@@ -182,6 +207,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
 - Legacy bridges in `src/` (`models.py`, `sla_calculator.py`, `triage_rules.py`, `working_time_calculator.py`, `holidays.py`) only re-export from `src/domain/`. `src/sla_calculator.py` keeps `_run_demo()`; `src/triage_rules.py` keeps `load_reports` and `_run_triage_audit` (they need `json`/`pathlib`). Bridges disappear in a later milestone with its own ADR — never add rules there.
 - `src/incident_repository.py` — benchmark harness only (spec 002 SC-001, spec 004 SC-005). It composes `SQLiteIncidentRepository` (or `create_repository(--database-url)`) + `IncidentService` + `FixedClock`, seeds synthetic incidents via `save_incident`, runs `vacuum_analyze()` on PostgreSQL, and prints the average and p95 with and without a filter. It contains no SQL; persistence lives in `src/adapters/outbound/`.
 - Runtime files: `Dockerfile` (`python:3.12-slim`, `uv` 0.13.8, `uv sync --frozen --no-dev --no-install-project`, non-root UID 10001, `uvicorn … --host 0.0.0.0`), `.dockerignore`, `docker-compose.yml` (`db` with `initdb --locale=C`, `pgdata` volume, `pg_isready`, image `pgvector/pgvector:pg16`, published on loopback `${DB_HOST_PORT:-5433}` so the local MCP server can share it; `api` with `service_healthy`, a Python `/health` healthcheck and loopback-only publish; `db-test` under profile `test`, same image). Docker tests give each isolated project free `API_HOST_PORT`/`DB_HOST_PORT`, so they coexist with a running runtime.
+- `evals/` (spec 008, outside `src/` and its Ruff boundaries) — `seed_corpus.py`: `EVAL_DATABASE_URL` guard (`postgresql://`, `dbname` ending in `_eval`, case-sensitive, never equal to `DATABASE_URL` by string or `(host, port, dbname)`; never falls back to `DATABASE_URL`), `reset_eval_tables` (re-checks the guard, constant `TRUNCATE` of `incidents`/`incident_embeddings` only if they exist, keeps `sla_policies`), `load_eval_corpus` (frozen metadata of 8 canonical ids; `INC-1006`/`INC-1008` validated but excluded as duplicate queries; `eval_fixture_invalid` otherwise), `seed_eval_corpus` (injectable: `save_incident` upsert, then `index_incident`) and `prepare_eval_environment` (health probe **before** reset, so the demo `INC-2001…2008` seeded on init is wiped). Errors are `EvalSeedError(code, message, field)`, printed as `error [code] field: message`, never with the URL or key.
 - `src/context_audit.py` — AST-based LSP emulation plus `tiktoken` token counting (scans `src/` recursively).
 
 ## Gotchas
