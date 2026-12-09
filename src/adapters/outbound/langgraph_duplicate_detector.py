@@ -24,6 +24,7 @@ Grafo (FR-004):
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import time
@@ -228,7 +229,10 @@ class LangGraphDuplicateDetector:
         if verifier is None:
             return {"error": "VerifierNotConfigured"}
         candidates = state["candidates"]
-        future = _VERIFIER_EXECUTOR.submit(verifier.verify, state["title"], state["raw_text"], list(candidates))
+        # copy_context: el hilo hereda el contexto del llamador (p. ej., la traza activa de MLflow).
+        future = _VERIFIER_EXECUTOR.submit(
+            contextvars.copy_context().run, verifier.verify, state["title"], state["raw_text"], list(candidates)
+        )
         try:
             returned = future.result(timeout=self._timeout)
         except FutureTimeoutError:

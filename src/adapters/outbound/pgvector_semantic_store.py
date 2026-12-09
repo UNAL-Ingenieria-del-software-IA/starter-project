@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -206,7 +207,8 @@ class PgVectorIncidentSemanticStore:
         return self._embeddings
 
     def _embed(self, call: Callable[[], Sequence[float]]) -> Vector:
-        future = _EMBEDDING_EXECUTOR.submit(call)
+        # copy_context: el hilo hereda el contexto del llamador (p. ej., la traza activa de MLflow).
+        future = _EMBEDDING_EXECUTOR.submit(contextvars.copy_context().run, call)
         try:
             values = list(future.result(timeout=self._timeout))
         except FutureTimeoutError:

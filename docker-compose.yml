@@ -2,8 +2,12 @@
 #
 #   docker compose up -d --build --wait                  # db + api; la API en 127.0.0.1:8080
 #   docker compose --profile test up -d --wait db-test   # base desechable para pytest -m postgres
+#   docker compose --profile eval up -d --wait           # + db-eval y mlflow (evaluación)
 #   docker compose down                                  # los datos quedan en el volumen pgdata
 #   docker compose down -v                               # borra también el volumen
+#
+# Los servicios de evaluación (`db-eval`, `mlflow`) viven bajo el perfil `eval` y no se
+# levantan con `docker compose up -d`: el runtime normal sigue siendo solo db + api.
 #
 # Las credenciales tienen valores por defecto de desarrollo y se pueden sustituir por el
 # entorno (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB). No hay secretos versionados ni
@@ -34,6 +38,59 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
+
+  # Base de datos de evaluación: solo con el perfil `eval`, para que
+  # `docker compose up -d` siga levantando únicamente db + api. Datos en su propio
+  # volumen y publicada en el loopback del host (localhost:5434); dentro del contenedor
+  # PostgreSQL escucha en 5432, como en `db`.
+  db-eval:
+    image: pgvector/pgvector:pg16
+    container_name: incidentops-db-eval
+    profiles: ["eval"]
+    ports:
+      - "127.0.0.1:5434:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-incidentops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-incidentops}
+      POSTGRES_DB: incidentops_eval
+    volumes:
+      - postgres_eval_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d incidentops_eval"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Servidor de seguimiento de experimentos para el código de evaluación (perfil `eval`).
+  # El negocio no lo importa: `mlflow` está vetado en las capas hexagonales
+  # (src/domain, src/application y src/adapters/inbound ruff.toml).
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    container_name: incidentops-mlflow
+    profiles: ["eval"]
+    ports:
+      - "127.0.0.1:5000:5000"
+    command:
+      - mlflow
+      - server
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "5000"
+      - --backend-store-uri
+      - sqlite:////mlflow/mlflow.db
+      - --serve-artifacts
+      - --artifacts-destination
+      - /mlflow/artifacts
+    volumes:
+      - mlflow_data:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:5000/health').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   # API: arranca cuando la base está sana; su chequeo es la sonda GET /health, que pasa a
   # «no sano» en 60 s o menos si la base cae y vuelve a «sano» al recuperarse (RNF-008).
@@ -87,3 +144,5 @@ services:
 
 volumes:
   pgdata:
+  postgres_eval_data:
+  mlflow_data:

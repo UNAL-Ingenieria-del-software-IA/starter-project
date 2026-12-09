@@ -1,0 +1,130 @@
+[
+  {
+    "case_id": "DEDUP-01",
+    "category": "Duplicado léxico",
+    "inputs": {
+      "incident_id": "INC-1006",
+      "title": "Pasarela de cobros con tarjeta cae otra vez con error 502",
+      "raw_text": "Otra vez cayó la pasarela de cobros con tarjeta, a nuestros clientes les sale error 502 al intentar pagar el carrito de compras.",
+      "duplicate_group_key": "payments-gateway:http-502-outage"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1001"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Origen: data/sample_incidents.json (Semana 1). Misma caída HTTP 502 de la pasarela de pagos que INC-1001 con vocabulario casi idéntico (pasarela, tarjeta, 502, pagar); comparte la clave payments-gateway:http-502-outage del corpus."
+    }
+  },
+  {
+    "case_id": "DEDUP-02",
+    "category": "Duplicado léxico",
+    "inputs": {
+      "incident_id": "INC-3101",
+      "title": "Gateway de pagos responde HTTP 502 en transacciones con tarjeta",
+      "raw_text": "El gateway de pagos está devolviendo HTTP 502 Bad Gateway en las transacciones con tarjeta de crédito desde hace unos 10 minutos. Los comercios no pueden cobrar.",
+      "duplicate_group_key": "payments-gateway:http-502-outage"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1001"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Origen: Práctica Guiada Semana 3. Reformulación mínima de INC-1001 (mismos términos: gateway de pagos, HTTP 502 Bad Gateway, tarjeta de crédito, comercios sin cobrar); comparte la clave payments-gateway:http-502-outage."
+    }
+  },
+  {
+    "case_id": "DEDUP-03",
+    "category": "Duplicado parafraseado",
+    "inputs": {
+      "incident_id": "INC-1008",
+      "title": "Listado de planes e historial lento para clientes corporativos grandes",
+      "raw_text": "El listado de planes e historial tarda más de 3 segundos en responder cada vez que abrimos la pestaña de clientes corporativos con más de 10,000 registros.",
+      "duplicate_group_key": "eval-INC-1008"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1003"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Origen: data/sample_incidents.json (Semana 1). Paráfrasis de INC-1003: la misma lentitud de la vista histórica con más de 10.000 registros, descrita como 'listado de planes e historial' en vez de 'dashboard de reportes'. Clave sintética propia: solo la vía semántica puede detectarlo."
+    }
+  },
+  {
+    "case_id": "DEDUP-04",
+    "category": "Duplicado parafraseado",
+    "inputs": {
+      "incident_id": "INC-3202",
+      "title": "Los compradores no logran completar el pago en el checkout",
+      "raw_text": "Ningún comprador consigue terminar la compra: al confirmar el pago, el proveedor de cobros rechaza cada intento con un fallo de puerta de enlace y el checkout queda sin respuesta. Las ventas en línea están detenidas.",
+      "duplicate_group_key": "eval-INC-3202"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1001"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Origen: Práctica Guiada Semana 3. Misma caída total de la pasarela de pagos que INC-1001 contada desde el checkout, sin 'HTTP 502', 'gateway' ni 'tarjeta'. Clave sintética propia: solo la vía semántica y el verificador LLM pueden confirmarlo."
+    }
+  },
+  {
+    "case_id": "DEDUP-05",
+    "category": "Trampa falso positivo",
+    "inputs": {
+      "incident_id": "INC-3203",
+      "title": "Sesiones perdidas en la página de pagos por reinicios de Redis",
+      "raw_text": "Tras el despliegue de esta mañana, el pod de Redis que almacena los tokens JWT de sesión se reinicia por OOMKilled cada pocos minutos. Los usuarios pierden la sesión y algunos ven un error al volver a la página de pagos, aunque la pasarela procesa normalmente los cobros que llegan.",
+      "duplicate_group_key": "eval-INC-3203"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Origen: Práctica Guiada Semana 3. Menciona pagos y errores al pagar, por lo que la recuperación puede traer a INC-1001 como candidato, pero la causa raíz es memoria agotada (OOM) en el Redis de tokens JWT y la pasarela funciona. El verificador LLM debe descartarlo."
+    }
+  },
+  {
+    "case_id": "DEDUP-06",
+    "category": "Trampa falso positivo",
+    "inputs": {
+      "incident_id": "INC-4101",
+      "title": "Falla el respaldo nocturno pg_dump de PostgreSQL por disco lleno",
+      "raw_text": "El job nocturno de pg_dump del clúster PostgreSQL de facturación termina con 'No space left on device': el volumen de backups está al 100 % y no hay respaldo válido de las dos últimas noches. Las conexiones y consultas del servicio funcionan con normalidad.",
+      "duplicate_group_key": "eval-INC-4101"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Caso nuevo. Comparte vocabulario con INC-1005 (PostgreSQL, facturación), que puede aparecer como candidato, pero el problema es el disco de backups lleno y no la saturación del pool de conexiones. El verificador LLM debe descartarlo."
+    }
+  },
+  {
+    "case_id": "DEDUP-07",
+    "category": "Incidente único",
+    "inputs": {
+      "incident_id": "INC-4102",
+      "title": "Webhooks hacia Slack rechazados por firma HMAC-SHA256 inválida",
+      "raw_text": "Desde la rotación del secreto compartido, todas las notificaciones salientes por webhook hacia Slack se rechazan con 401 porque la firma HMAC-SHA256 de la cabecera no coincide. Los canales de alertas del equipo no reciben mensajes.",
+      "duplicate_group_key": "eval-INC-4102"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "semantic_short_circuit",
+      "notes": "Caso nuevo. Ningún incidente del corpus trata integraciones salientes, Slack ni firmas HMAC: la recuperación no debe devolver candidatos con similitud >= 0.50 y el grafo termina sin llamar al LLM."
+    }
+  },
+  {
+    "case_id": "DEDUP-08",
+    "category": "Incidente único",
+    "inputs": {
+      "incident_id": "INC-4103",
+      "title": "Cronjobs de inventario se ejecutan con desfase horario UTC",
+      "raw_text": "Los cronjobs de sincronización de inventario se programaron en UTC y no en hora de Bogotá: corren cinco horas antes de lo previsto, antes de que lleguen los cortes de stock de los proveedores, y dejan existencias desactualizadas cada mañana.",
+      "duplicate_group_key": "eval-INC-4103"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "semantic_short_circuit",
+      "notes": "Caso nuevo. Ningún incidente del corpus trata tareas programadas, zonas horarias ni inventario: la recuperación no debe devolver candidatos con similitud >= 0.50 y el grafo termina sin llamar al LLM."
+    }
+  }
+]
