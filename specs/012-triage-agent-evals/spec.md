@@ -4,8 +4,9 @@
 
 **Creado**: 2026-12-09 · **Aclarado**: 2026-12-09
 
-**Estado**: Borrador aclarado, listo para `/speckit.plan`. Se escribe **antes** de implementar
-(Constitución, F1). No modifica ningún archivo de `src/`: añade un dataset graduado, scorers,
+**Estado**: Implementada el 2026-12-09 (`/speckit.implement`): E1–E20 en verde offline; E21
+(corrida real) y la primera auditoría humana del juez (§7) siguen pendientes. Se escribió
+**antes** de implementar (Constitución, F1). No modifica ningún archivo de `src/`: añade un dataset graduado, scorers,
 un juez y un ejecutor en `evals/`, y su suite de pruebas.
 
 **Entrada**: petición del usuario del 2026-12-09: «Queremos evaluar cuantitativamente el
@@ -97,6 +98,21 @@ borrador inicial):
   spec 009. Qué mejora justifica activar el agente por defecto sigue abierto en
   `docs/ROADMAP.MD`.
 
+### Session 2026-12-09 (`/speckit.analyze`)
+
+Ajustes tras el análisis de consistencia, aceptados por el usuario:
+
+- Reglas que solo estaban en requisitos o contratos pasan a escenarios, para mantener la
+  correspondencia 1:1 (Principio 5.1). Se trata de los defectos de FR-002 (E1c), el texto
+  literal de origen (E1b), «sobreestimada» (E2), las medias de la línea base (E15), los fallos
+  del comando (E18), la auditoría inválida (E19) y el umbral del 80 % (E20).
+- E14 comprueba el límite de un trabajador y el cierre de conexiones (FR-010). E17 y E18
+  comprueban que los errores tampoco filtran secretos (SC-007).
+- La falta de `GEMINI_API_KEY` la detecta `prepare_eval_environment()`; el ejecutor no la
+  vuelve a comprobar.
+- La tasa de acuerdo del juez se registra en el JSON de `evals/datasets/` **y** en §7 de esta
+  spec (Principio 7.6).
+
 ---
 
 ## 1. Alcance
@@ -106,8 +122,10 @@ borrador inicial):
 - `evals/datasets/triage_golden.json`: 10 casos etiquetados.
 - `evals/scorers/triage_scorers.py`: los tres scorers y el constructor del juez.
 - `evals/run_triage_eval.py` y su comando `python -m evals.run_triage_eval [--skip-judge]`.
-- El registro de auditoría humana del juez: anexo versionado de esta spec (Principio 7.6).
-- La suite `tests/test_spec_012_triage_agent_evals.py`, offline por defecto, con un escenario
+- El registro de auditoría humana del juez (Principio 7.6): el JSON versionado
+  `evals/datasets/triage_judge_audit.json`, que lee el ejecutor, y su anotación en §7 de
+  esta spec.
+- La suite `tests/test_week4_triage_evals.py`, offline por defecto, con un escenario
   `eval` para la integración real.
 - Entradas en `AGENTS.md`: comando y desviaciones.
 
@@ -127,7 +145,7 @@ borrador inicial):
 ## 2. Escenarios de usuario y pruebas
 
 Correspondencia estricta (Art. 3.4): un escenario ⇄ una función `test_bdd_*` en
-`tests/test_spec_012_triage_agent_evals.py`. Las pruebas offline usan los dobles de
+`tests/test_week4_triage_evals.py`. Las pruebas offline usan los dobles de
 `tests/doubles.py` (búsqueda semántica en memoria, doble del veredicto del agente) y un
 sustituto de MLflow. No abren red, PostgreSQL ni servidor MLflow (Principio 7.5).
 
@@ -155,13 +173,26 @@ etiquetas no pueden desviarse del dominio.
   > **Given** los casos basados en incidentes de la Semana 1 (`TRIAGE-01`…`TRIAGE-07`)
   > **When** se comparan sus etiquetas con la clasificación del motor de reglas sobre su texto
   > **Then** coinciden la severidad y el equipo de los siete
+  > **And** el texto de cada uno es idéntico al `raw_text` de su origen en
+  > `data/sample_incidents.json`
 
 - **E1c — Un dataset alterado se rechaza**
-  > **Given** un caso sin severidad, con un equipo fuera del dominio, con una llave de entrada
-  > de más, o un dataset sin ningún caso P3
+  > **Given** una copia del dataset con uno de estos defectos:
+  >
+  > | Defecto | Campo informado |
+  > |---|---|
+  > | un caso sin severidad | `expectations` |
+  > | un equipo fuera del dominio | `expectations.recommended_team` |
+  > | una llave de entrada de más | `inputs` |
+  > | ningún caso P3 | `expectations.severity` (cobertura) |
+  > | 9 casos | `dataset` |
+  > | un `case_id` repetido | `case_id` |
+  > | una estrategia esperada distinta de `langgraph_agent` | `expectations.expected_agent_strategy` |
+  > | un `inputs.incident_id` que no es el origen ni el `case_id` | `inputs.incident_id` |
+  >
   > **When** se carga
-  > **Then** falla con `error [eval_dataset_invalid] <campo>: <mensaje>`, nombrando el caso o
-  > la cobertura faltante
+  > **Then** falla con `error [eval_dataset_invalid] <campo>: <mensaje>`, con el campo de la
+  > tabla, y el mensaje nombra el caso o la cobertura faltante
 
 ### 2.2 Historia 2 — Exactitud de severidad y equipo (Prioridad: P1)
 
@@ -176,6 +207,8 @@ acierta la severidad y el equipo.
   > **Then** la primera da `yes` y la segunda `no`
   > **And** la explicación de la segunda nombra P0 y P2 y dice que la severidad quedó
   > subestimada
+  > **And** sobre un caso etiquetado P2, una respuesta P0 da `no` y su explicación dice que la
+  > severidad quedó sobreestimada
 
 - **E3 — El equipo se compara exactamente**
   > **Given** un caso etiquetado `Security-IAM`
@@ -299,18 +332,23 @@ misma configuración registrada.
   > **Given** MLflow y el entorno de evaluación sustituidos por dobles
   > **When** se ejecuta la evaluación con `--skip-judge`
   > **Then** se prepara `db-eval` antes de abrir corridas
+  > **And** la evaluación queda limitada a un trabajador si el entorno no fija otro valor, y
+  > respeta el valor si el entorno lo fija
   > **And** se abren `triage_rules_baseline` y `triage_langgraph_agent`, en ese orden, en el
   > experimento `incidentops-triage-evals`
   > **And** cada una registra clasificador, dataset, número de casos, modelo de chat, modelo
   > de embeddings, umbral y tope de contexto, y modelo del juez (`skipped`)
   > **And** ambas se califican con `severity_exact_match`, `team_exact_match` y
   > `domain_contract_and_strategy`, y ninguna con juez
+  > **And** al terminar se cerraron el almacén y el repositorio abiertos
   > **And** ningún módulo de `src/` importa el paquete de evaluación ni `mlflow`
 
 - **E15 — La línea base es reproducible**
   > **Given** la línea base y el dataset graduado
   > **When** se califica dos veces seguidas
   > **Then** ambas veces produce las mismas calificaciones, caso por caso
+  > **And** sus medias son 0.7 en `severity_exact_match`, 0.9 en `team_exact_match` y 0.0 en
+  > `domain_contract_and_strategy` (SC-004)
 
 - **E16 — El resumen compara ambas corridas sin filtrar secretos**
   > **Given** métricas de las dos corridas
@@ -325,12 +363,23 @@ misma configuración registrada.
   > **When** se ejecuta la evaluación sin `--skip-judge`
   > **Then** stderr avisa con el tipo de fallo, el parámetro del juez queda `disabled` y ambas
   > corridas se completan con las medidas deterministas
+  > **And** ni el aviso ni el resumen contienen la URL de la base, la clave ni la URI de
+  > seguimiento
 
-- **E18 — Los fallos del entorno terminan con código 1 sin secretos**
-  > **Given** que la preparación de `db-eval` falla (base no válida o inalcanzable)
+- **E18 — Los fallos terminan con código 1 sin secretos**
+  > **Given** uno de estos fallos:
+  >
+  > | Fallo | Momento | Línea en stderr |
+  > |---|---|---|
+  > | base no válida o inalcanzable | preparación de `db-eval` | `error [<código>] EVAL_DATABASE_URL: <mensaje>` |
+  > | falta `GEMINI_API_KEY` | preparación de `db-eval` | `error [eval_gemini_key_missing] GEMINI_API_KEY: falta la variable.` |
+  > | excepción inesperada | tras abrir el almacén, durante una corrida | `error [eval_run_failed]: fallo inesperado (<tipo>)` |
+  >
   > **When** se ejecuta el comando
-  > **Then** termina con código `1` e imprime `error [<código>] <campo>: <mensaje>` en stderr
-  > **And** no abre ninguna corrida
+  > **Then** termina con código `1` e imprime la línea de la tabla en stderr
+  > **And** en los fallos de preparación no abre ninguna corrida
+  > **And** si llegó a abrir el almacén o el repositorio, los cerró
+  > **And** stdout y stderr no contienen la URL de la base, la clave ni la URI de seguimiento
 
 ### 2.7 Historia 7 — Juez auditado contra juicio humano (Prioridad: P2)
 
@@ -340,12 +389,14 @@ Nadie debe decidir basándose en un juez cuyo acuerdo con una persona no se ha m
 **Prueba independiente**: ejecutar el resumen con registros de auditoría escritos a mano.
 
 - **E19 — Sin auditoría vigente, la medida del juez es informativa**
-  > **Given** que no hay registro de auditoría humana, o que corresponde a otro modelo de juez
-  > o a otra versión del dataset
+  > **Given** que no hay registro de auditoría humana, que corresponde a otro modelo de juez o
+  > a otra versión del dataset, o que no cumple su esquema
   > **When** se imprime el resumen de una corrida con juez
   > **Then** la fila `triage_rationale_quality` se marca «informativa: sin auditoría humana
   > vigente»
   > **And** cada corrida registra el parámetro de auditoría `none`
+  > **And** solo si el registro no cumple su esquema, stderr avisa
+  > `aviso: auditoría del juez inválida (<campo>)` y el comando no aborta
 
 - **E20 — Con auditoría vigente, se publica su acuerdo**
   > **Given** un registro de auditoría con el modelo de juez y la versión del dataset
@@ -353,6 +404,8 @@ Nadie debe decidir basándose en un juez cuyo acuerdo con una persona no se ha m
   > **When** se imprime el resumen
   > **Then** la fila del juez muestra un acuerdo humano del 90 % y la fecha de la auditoría
   > **And** cada corrida registra ese acuerdo como parámetro
+  > **And** con 7 coincidencias sobre 10 (70 %), la fila añade «bajo el umbral: recalibrar»
+  > (SC-006)
 
 - **E21 — Corrida real (`eval`)**
   > **Given** `db-eval` sembrada, el servidor `mlflow` y `GEMINI_API_KEY`
@@ -496,14 +549,18 @@ Nadie debe decidir basándose en un juez cuyo acuerdo con una persona no se ha m
 - **FR-012 (juez no disponible)**: si el juez no puede construirse, stderr recibe
   `aviso: juez desactivado (<tipo>)`, el parámetro del juez vale `disabled` y las corridas
   siguen solo con las medidas deterministas.
-- **FR-013 (auditoría humana)**: el registro de auditoría DEBE versionarse como anexo de esta
-  spec, en `evals/datasets/`, nunca en `evals/reports/`. Contiene:
+- **FR-013 (auditoría humana)**: cada auditoría DEBE quedar registrada en dos sitios
+  versionados, en el mismo commit, y nunca solo en `evals/reports/`:
+  - el JSON `evals/datasets/triage_judge_audit.json`, que lee el ejecutor (el último vigente);
+  - una fila en §7 de esta spec, que conserva el historial.
+
+  Ambos contienen:
   - la fecha y el rol de quien audita (sin nombre);
   - el modelo de juez y la versión del dataset auditados;
-  - el número de calificaciones humanas y de coincidencias con el juez.
+  - el número de calificaciones humanas y de coincidencias con el juez (y, en §7, la tasa).
 
-  La muestra mínima son 10 calificaciones de cualquiera de las dos corridas. El ejecutor lo
-  lee. Si falta, o su modelo o su versión no son los vigentes, el juez se marca informativo
+  La muestra mínima son 10 calificaciones de cualquiera de las dos corridas. El ejecutor
+  solo lee el JSON. Si falta, o su modelo o su versión no son los vigentes, el juez se marca informativo
   y el parámetro de auditoría es `none`. Si es vigente, publica el acuerdo en porcentaje y la
   fecha. La auditoría se repite al cambiar el modelo del juez, sus instrucciones o el
   dataset, y en cada hito que use esta medida para decidir.
@@ -594,3 +651,16 @@ importar `evals/` ni `mlflow`.
 - El dataset es del fixture docente o sintético: no contiene datos personales reales.
 - Una auditoría humana de 10 calificaciones basta para un repositorio docente. Un uso
   productivo exigiría una muestra mayor y una decisión propia.
+
+---
+
+## 7. Registro de auditorías del juez
+
+Historial versionado de las auditorías humanas de `triage_rationale_quality` (Principio 7.6,
+FR-013). La última fila vigente debe coincidir con `evals/datasets/triage_judge_audit.json`.
+
+| Fecha | Rol de quien audita | Modelo de juez | `dataset_sha256` (12 primeros) | Calificaciones | Coincidencias | Acuerdo |
+|---|---|---|---|---|---|---|
+| — | — | — | — | — | — | — |
+
+Sin auditorías todavía: la medida del juez es informativa.

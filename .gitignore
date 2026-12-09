@@ -151,7 +151,6 @@ activemq-data/
 
 # Environments
 .env
-.env.example
 .envrc
 .venv
 env/
@@ -227,4 +226,6 @@ __marimo__/
 .mcp.json
 # Reportes de evals/inspect_eval.py (spec 010): contienen títulos y raw_text de incidentes
 evals/reports/
-evals/*
+# Reportes Markdown sueltos generados en local (p. ej. evals/dedup_report.md). El código,
+# los datasets y la auditoría humana del juez de evals/ sí se versionan (spec 012 FR-013).
+evals/*.md

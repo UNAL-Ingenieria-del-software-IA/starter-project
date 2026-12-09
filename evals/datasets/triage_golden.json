@@ -1,0 +1,152 @@
+[
+  {
+    "case_id": "TRIAGE-01",
+    "category": "canonical",
+    "inputs": {
+      "incident_id": "INC-1001",
+      "raw_text": "URGENTE: El gateway de pagos devuelve HTTP 502 Bad Gateway en todas las transacciones con tarjeta de crédito desde hace 12 minutos. Ningún comercio puede cobrar.",
+      "source_incident_id": "INC-1001"
+    },
+    "expectations": {
+      "severity": "P0",
+      "recommended_team": "Backend-Core",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Semana 1, INC-1001. Caída global del cobro con tarjeta (HTTP 502): P0 canónico de disponibilidad."
+    }
+  },
+  {
+    "case_id": "TRIAGE-02",
+    "category": "lexical_trap",
+    "inputs": {
+      "incident_id": "INC-1002",
+      "raw_text": "He intentado ingresar a mi cuenta tres veces y ahora aparece bloqueada. Necesito acceder hoy mismo porque debo enviar el informe de cierre a la junta directiva.",
+      "source_incident_id": "INC-1002"
+    },
+    "expectations": {
+      "severity": "P2",
+      "recommended_team": "Security-IAM",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Semana 1, INC-1002. Trampa léxica: «hoy mismo» no eleva la severidad; es un único usuario bloqueado."
+    }
+  },
+  {
+    "case_id": "TRIAGE-03",
+    "category": "canonical",
+    "inputs": {
+      "incident_id": "INC-1003",
+      "raw_text": "El dashboard de reportes históricos tarda cerca de 4.5 segundos en cargar cuando un cliente tiene más de 10,000 órdenes registradas. No da error, pero la experiencia es muy lenta.",
+      "source_incident_id": "INC-1003"
+    },
+    "expectations": {
+      "severity": "P2",
+      "recommended_team": "Backend-Core",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Semana 1, INC-1003. Degradación moderada de rendimiento sin caída."
+    }
+  },
+  {
+    "case_id": "TRIAGE-04",
+    "category": "canonical",
+    "inputs": {
+      "incident_id": "INC-1004",
+      "raw_text": "Sería excelente si pudieran cambiar el color del botón de exportar CSV a verde oscuro porque el gris actual casi no resalta en mi monitor secundario.",
+      "source_incident_id": "INC-1004"
+    },
+    "expectations": {
+      "severity": "P3",
+      "recommended_team": "Backend-Core",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Semana 1, INC-1004. Mejora estética sin impacto: P3."
+    }
+  },
+  {
+    "case_id": "TRIAGE-05",
+    "category": "canonical",
+    "inputs": {
+      "incident_id": "INC-1005",
+      "raw_text": "El nodo primario de PostgreSQL muestra un uso de conexiones del 94% y timeouts intermitentes en el pool de conexiones del servicio de facturación.",
+      "source_incident_id": "INC-1005"
+    },
+    "expectations": {
+      "severity": "P1",
+      "recommended_team": "Data-DBA",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Semana 1, INC-1005. Saturación de la base de datos compartida con riesgo de caída."
+    }
+  },
+  {
+    "case_id": "TRIAGE-06",
+    "category": "business_language_security",
+    "inputs": {
+      "incident_id": "INC-1007",
+      "raw_text": "Detectamos que al cambiar el parámetro company_id en la URL del reporte PDF se pueden visualizar facturas pertenecientes a otra organización.",
+      "source_incident_id": "INC-1007"
+    },
+    "expectations": {
+      "severity": "P0",
+      "recommended_team": "Security-IAM",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Caso 4 del Taller de la Semana 3 (INC-1007). Exposición de datos entre empresas (IDOR) descrita en lenguaje de negocio, sin «urgente» ni «502»."
+    }
+  },
+  {
+    "case_id": "TRIAGE-07",
+    "category": "canonical",
+    "inputs": {
+      "incident_id": "INC-1010",
+      "raw_text": "El certificado TLS del entorno de staging vencerá en 14 días. Requiere rotación programada antes del próximo sprint.",
+      "source_incident_id": "INC-1010"
+    },
+    "expectations": {
+      "severity": "P3",
+      "recommended_team": "Platform-SRE",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Semana 1, INC-1010. Tarea preventiva de certificados en staging: P3 para Platform-SRE."
+    }
+  },
+  {
+    "case_id": "TRIAGE-08",
+    "category": "paraphrase_no_signal",
+    "inputs": {
+      "incident_id": "TRIAGE-08",
+      "raw_text": "Desde hace 20 minutos ningún usuario logra finalizar compras con tarjeta en el checkout: el paso de facturación se queda cargando y termina en \"no pudimos procesar tu pago\". Pasa en todas las tiendas.",
+      "source_incident_id": null
+    },
+    "expectations": {
+      "severity": "P0",
+      "recommended_team": "Backend-Core",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Caso 2 del Taller de la Semana 3, redactado para este dataset. Caída global del cobro parafraseada sin «502»; las reglas la subestiman."
+    }
+  },
+  {
+    "case_id": "TRIAGE-09",
+    "category": "recurrence_history",
+    "inputs": {
+      "incident_id": "TRIAGE-09",
+      "raw_text": "Sigue fallando el cobro en el carrito de la tienda retail: los clientes llegan al checkout y el pago con tarjeta se rechaza con el mismo síntoma de esta mañana. Nadie ha podido pagar en la última media hora.",
+      "source_incident_id": null
+    },
+    "expectations": {
+      "severity": "P0",
+      "recommended_team": "Backend-Core",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Caso 5 del Taller de la Semana 3, redactado para este dataset. Recurrencia de la caída de cobros; puede apoyarse en INC-1001 como incidente histórico parecido."
+    }
+  },
+  {
+    "case_id": "TRIAGE-10",
+    "category": "catalog_edge",
+    "inputs": {
+      "incident_id": "TRIAGE-10",
+      "raw_text": "El controlador Ingress de Kubernetes en producción presenta timeouts frecuentes: cerca del 35 % de las peticiones hacia los microservicios internos expiran desde el último despliegue.",
+      "source_incident_id": null
+    },
+    "expectations": {
+      "severity": "P1",
+      "recommended_team": "Platform-SRE",
+      "expected_agent_strategy": "langgraph_agent",
+      "notes": "Caso nuevo de borde. Degradación de la plataforma en producción; el catálogo del dominio solo asigna Platform-SRE a infrastructure-tls, así que un fallo de equipo es un hallazgo del catálogo, no del agente."
+    }
+  }
+]
