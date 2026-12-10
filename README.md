@@ -12,18 +12,19 @@ Este repositorio sirve como banco de pruebas práctico para la **Semana 1** de *
 - Dependencias declaradas en [`pyproject.toml`](pyproject.toml):
   - `tiktoken`: Para medir con precisión matemática el consumo de tokens BPE (`o200k_base` / `cl100k_base`) en las distintas estrategias de recolección de contexto.
 
-Para inicializar el entorno virtual e instalar `tiktoken`:
+Además, `fastapi`, `uvicorn`, `pydantic` y `typer` (canales REST y CLI), `psycopg[binary]` (PostgreSQL), `mcp[cli]` (canal MCP), `pgvector`, `langchain-google-genai` y `langgraph` (búsqueda semántica y agentes) y, en desarrollo, `pytest`, `ruff` y `mlflow` (evaluación de agentes).
+
+Para inicializar el entorno virtual (desde la raíz del repositorio):
 
 ```bash
-cd week-1/starter-project
-uv sync
+uv sync            # detrás de un proxy TLS local: uv sync --system-certs
 ```
 
 ---
 
 ## Comandos Principales para la Práctica
 
-Ejecuta todos los comandos desde `week-1/starter-project/` usando `uv run`:
+Ejecuta todos los comandos desde la raíz del repositorio usando `uv run`:
 
 ### 1. Fase 1 — Auditoría de Tokens con `tiktoken`: Fuerza Bruta vs. `grep` vs. LSP
 Compara cuántos tokens reales consume leer todos los archivos del repositorio (`glob` + `read`), leer los archivos `.py` coincidentes (`grep` + `read`) o extraer únicamente la definición, firmas de tipos y referencias de un símbolo como lo hace un servidor **LSP**:
@@ -86,12 +87,63 @@ El segundo comando devuelve 120 minutos hábiles transcurridos de 480 (el fin de
 
 ```bash
 uv run python -X utf8 -m src.adapters.inbound.cli health --format json
-docker compose up -d --build --wait        # db (postgres:16-alpine) + api, sin pasos previos
+docker compose up -d --build --wait        # db (pgvector/pgvector:pg16) + api, sin pasos previos
 curl -s http://127.0.0.1:8080/health
 docker compose down                        # los datos quedan en el volumen pgdata; `down -v` los borra
 ```
 
-La API solo se publica en el loopback del host y la base no se publica. Las pruebas contra PostgreSQL (`pytest -m postgres`) y contra contenedores (`pytest -m docker`) se omiten de forma visible si no hay base de pruebas o Docker. Detalle: [`specs/004-postgres-container-runtime/quickstart.md`](specs/004-postgres-container-runtime/quickstart.md).
+La API y la base solo se publican en el loopback del host (`127.0.0.1:8080` y `127.0.0.1:5433`). Las pruebas contra PostgreSQL (`pytest -m postgres`) y contra contenedores (`pytest -m docker`) se omiten de forma visible si no hay base de pruebas o Docker. Detalle: [`specs/004-postgres-container-runtime/quickstart.md`](specs/004-postgres-container-runtime/quickstart.md).
+
+### Canal MCP (spec 005)
+El mismo servicio se expone como servidor MCP por stdio, con seis herramientas: `triage_incident`, `create_incident`, `get_active_incidents_summary`, `evaluate_incident_sla`, `check_health` y `search_similar_incidents`. Cada una devuelve la misma proyección que `--format json` del CLI.
+
+```bash
+uv run python -X utf8 -m src.adapters.inbound.mcp_server
+```
+
+### Búsqueda semántica y agentes LangGraph (specs 006–007, ADR-007)
+Con `DATABASE_URL=postgresql://…` **y** una `GEMINI_API_KEY` no vacía se activan tres piezas:
+
+- **Búsqueda semántica:** índice pgvector con `gemini-embedding-001`, cambiable con `GEMINI_EMBEDDING_MODEL`.
+- **Verificador LangGraph de duplicados:** la creación añade `possible_duplicates` y `semantic_search`.
+- **Agente LangGraph de triaje:** usa `GEMINI_MODEL`, por defecto `gemini-3.5-flash-lite`, y recupera hasta 3 incidentes similares como contexto. Su severidad nunca queda por debajo de la de las reglas.
+
+Si el proveedor falla o tarda, el agente vuelve al motor de reglas, y el resultado publica `"strategy": "heuristic_fallback"`. Sin base PostgreSQL o sin clave, todo funciona con las reglas deterministas (`"strategy": "heuristic"`). Las respuestas de triaje incluyen `strategy` y `similar_incident_ids`, y `POST /api/v1/incidents/triage` es un alias de `POST /v1/triage`.
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/api/v1/incidents/triage -H "Content-Type: application/json"   -d '{"reports":[{"raw_text":"Nadie puede pagar desde la aplicación"}]}'
+```
+
+### Evaluación de agentes con MLflow 3 (Semana 4, specs 008–012, ADR-008)
+El paquete `evals/` compara las estrategias deterministas con los agentes LangGraph sobre corpus fijos. Las corridas se registran en un servidor MLflow 3 autohospedado. Todo corre en el perfil `eval` de Compose, aislado de la base operativa:
+
+- `db-eval`, en `127.0.0.1:5434`, con la base `incidentops_eval`;
+- `mlflow`, en `127.0.0.1:5000`.
+
+Copia `.env.example` a `.env` y completa `EVAL_DATABASE_URL` y `GEMINI_API_KEY`. `GEMINI_JUDGE_MODEL` elige el modelo del juez: conviene que sea distinto de `GEMINI_MODEL` y que acepte instrucciones de sistema (no uses modelos de voz `*-tts`).
+
+```bash
+docker compose --profile eval up -d --wait db-eval mlflow
+uv run --env-file .env python -X utf8 -m evals.seed_corpus                       # reinicia db-eval y siembra el corpus
+uv run --env-file .env python -X utf8 -m evals.run_dedup_eval [--skip-judge]     # experimento incidentops-dedup-evals
+uv run --env-file .env python -X utf8 -m evals.run_triage_eval [--skip-judge]    # experimento incidentops-triage-evals
+uv run --env-file .env python -X utf8 -m evals.inspect_eval --experiment incidentops-triage-evals --run-name triage_langgraph_agent --output evals/reports/reporte.md
+```
+
+| Experimento | Corridas | Métricas |
+|---|---|---|
+| `incidentops-dedup-evals` (8 casos) | `dedup_heuristic_baseline`, `dedup_langgraph_agent` | `duplicate_decision_exact`, `short_circuit_strategy`, juez `dedup_rationale_groundedness` |
+| `incidentops-triage-evals` (10 casos) | `triage_rules_baseline`, `triage_langgraph_agent` | `severity_exact_match`, `team_exact_match`, `domain_contract_and_strategy`, juez `triage_rationale_quality` |
+
+Las métricas exactas son la referencia. El juez LLM es informativo hasta que una persona lo audita: la auditoría se registra en `evals/datasets/triage_judge_audit.json` y en §7 de la spec 012. Las evaluaciones miden, no bloquean. La UI está en `http://localhost:5000`: en cada traza, el span `predict_fn` muestra las entradas, las salidas (incluido `rationale`) y las evaluaciones. Los resultados y la auditoría humano-vs-juez se registran en [`EVALS_LOG.md`](EVALS_LOG.md).
+
+### Verificación
+
+```bash
+uv run ruff check src/ evals/ tests/                                  # fronteras hexagonales (TID251: mlflow vetado en el núcleo)
+uv run python -X utf8 -m pytest -v                                    # suite offline; postgres, docker y eval se omiten sin su infraestructura
+uv run python -X utf8 -m pytest -v tests/test_week4_triage_evals.py   # solo la evaluación de triaje (spec 012)
+```
 
 ### 3. Fase 3 — Auditoría del Motor de Triaje (`src/triage_rules.py`)
 Evalúa cómo el motor heurístico actual clasifica los 10 incidentes de [`data/sample_incidents.json`](data/sample_incidents.json) e identifica sus fallos de diseño:

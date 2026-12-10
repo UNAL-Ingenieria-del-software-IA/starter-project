@@ -96,14 +96,56 @@ trazas sin evaluaciones (autolog de embeddings de Gemini) y marca «sin `predict
 cuya evaluación quedó en otra traza (corridas anteriores a `7e81908`). Hasta que el ADR de
 stack lo cubra, F4 (f) no se cumple para spec 010.
 
+**Open governance deviation (constitución 4.1.0, evaluación de agentes; ADR-008 aceptado):** el Principio VII
+de `.specify/memory/constitution.md` y el Art. 3.8 de `docs/constitution.md` fijan estas
+reglas para la evaluación de agentes:
+- el código vive en `evals/` (única excepción reconocida a la raíz de composición) y `src/`
+  nunca lo importa;
+- `mlflow` está vetado por TID251 en `src/domain/`, `src/application/` y
+  `src/adapters/inbound/` (no quitar esos vetos sin enmienda), y se confina a `evals/` y
+  `tests/`;
+- las evaluaciones corren solo contra el perfil `eval` (`db-eval`, `mlflow`, en el
+  loopback), nunca contra `db`;
+- se combinan scorers deterministas sobre contratos con un juez parametrizado por
+  `GEMINI_JUDGE_MODEL`, que nunca sustituye las métricas exactas;
+- las pruebas en `tests/` son 100 % offline (las que llaman al proveedor o a MLflow llevan
+  el marcador `eval`);
+- el juez se audita periódicamente contra juicio humano: la tasa de acuerdo se registra en
+  la spec de evaluación, no solo en `evals/reports/`. Sin auditoría vigente, la métrica del
+  juez es informativa.
+
+La enmienda se apoya en ADR-008, **aceptado** el 2026-12-09, así que cumple la Enmienda (2)
+y el Art. 4.1. Lo que sigue abierto es D-G10/D-G11 (`mlflow`, egreso al juez), pendiente del
+ADR de stack. Hasta entonces, F4 (f) no se cumple para las specs 008–012, y cada cambio en
+`evals/` debe cumplir F4 (g).
+
+**Open governance deviation (spec 012, evaluación MLflow del triaje):** `evals/run_triage_eval.py`
+y `evals/scorers/triage_scorers.py` (`specs/012-triage-agent-evals/spec.md`, E1–E21) importan
+`mlflow` (D-G10) y componen `PgVectorIncidentSemanticStore` + `LangGraphTriageAgent` sobre
+`db-eval` (excepción del Principio 7.1). Por D-G11 ampliada, las trazas de MLflow guardan
+reportes y justificaciones, el agente envía el `raw_text` de cada caso a Gemini y el juez
+`triage_rationale_quality` (por defecto `gemini-2.5-flash`, distinto del de spec 009) envía
+entradas, salidas y expectativas. Detalles que no se ven en el código a simple vista:
+- `predict_fn` clasifica con el puerto y proyecta con `to_contract`; no pasa por
+  `IncidentService` (reetiquetaría con `R1..Rn` y anularía la exclusión del origen). Cada reporte
+  lleva el id de su incidente de origen, así el propio agente lo excluye del contexto.
+- La línea base se publica como `heuristic_baseline` tras la proyección; ese literal no existe
+  en el dominio. Por diseño saca 0 en `domain_contract_and_strategy`.
+- No importa `evals.run_dedup_eval` ni el `_close_quietly` privado de `seed_corpus` (R10).
+- `dataset_sha256` normaliza CRLF→LF antes de hashear (el repo usa `core.autocrlf`).
+- La auditoría humana vive en `evals/datasets/triage_judge_audit.json` (no se entrega; la crea
+  una persona) **y** como fila en §7 de la spec. Sin ella, el juez es informativo.
+Hasta que el ADR de stack lo cubra, F4 (f) no se cumple para spec 012.
+
 ## Commands (run from the repo root)
 
 ```bash
 uv sync                                                      # behind the local TLS proxy: uv sync --system-certs
 uv run ruff check src/                                       # lint + hexagonal boundaries (TID251/TID252), run first
-uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12, spec 007 E1–E18 = Parte I, E19–E39 = Parte II, spec 008 offline, spec 009 E1–E18, spec 010 E1–E12, spec 011 E1–E9) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
+uv run python -X utf8 -m pytest -v                           # BDD acceptance (spec 001, spec 002 E1–E12, spec 003 E1–E23, spec 004, spec 005 E1–E12, spec 006 E1–E12, spec 007 E1–E18 = Parte I, E19–E39 = Parte II, spec 008 offline, spec 009 E1–E18, spec 010 E1–E12, spec 011 E1–E9, spec 012 E1–E20 + E21 `eval`) + port conformance + architecture; postgres/docker cases show as SKIPPED without their infra
 uv run python -X utf8 -m pytest -v -k langgraph_triage       # spec 007 Parte II only (agente de triaje, 100 % offline con dobles)
 uv run python -X utf8 -m pytest -v tests/test_week4_dedup_evals.py  # spec 011: corpus, guarda EVAL_DATABASE_URL, golden, scorers, juez y reporte; 100 % offline (red bloqueada por fixture)
+uv run python -X utf8 -m pytest -v tests/test_week4_triage_evals.py  # spec 012: dataset, scorers, juez, predict_fn, corridas, auditoría; 100 % offline salvo E21 (`eval`)
 uv run python -X utf8 -m pytest -v -m postgres               # needs INCIDENTOPS_TEST_POSTGRES_URL (db-test below); spec 006 E10–E12 also need the `vector` extension (INCIDENTOPS_TEST_PGVECTOR_URL, else the postgres URL; db-test has it)
 uv run python -X utf8 -m pytest -v -m docker                 # needs Docker + Compose v2; isolated projects, slow (~minutes)
 uv run python -X utf8 -m src.sla_calculator                  # SLA regression: 12 assertions, exits 1 on failure
@@ -122,6 +164,7 @@ uv run --env-file .env python -X utf8 -m evals.seed_corpus  # reinicia db-eval y
 uv run --env-file .env python -X utf8 -m pytest -v -m eval  # spec 008 E7–E11, E20 y spec 009 E19: necesita db-eval + GEMINI_API_KEY (llama a Gemini; E19 además el servidor mlflow); TRUNCA y DROPea tablas de db-eval
 uv run --env-file .env python -X utf8 -m evals.run_dedup_eval [--skip-judge]  # spec 009: siembra db-eval y corre dedup_heuristic_baseline + dedup_langgraph_agent en el experimento incidentops-dedup-evals (MLFLOW_TRACKING_URI, por defecto http://localhost:5000); exit 0/1
 uv run --env-file .env python -X utf8 -m evals.inspect_eval [--experiment incidentops-dedup-evals] [--run-name NOMBRE] [--tracking-uri URI] [--output evals/reports/reporte.md]  # spec 010: solo lectura; última corrida por run_name, tabla */mean y detalle por incident_id en Markdown; exit 0/1 (evals/reports/ está en .gitignore)
+uv run --env-file .env python -X utf8 -m evals.run_triage_eval [--skip-judge]  # spec 012: siembra db-eval y corre triage_rules_baseline + triage_langgraph_agent en incidentops-triage-evals; mide, no bloquea; exit 0/1
 uv run python -X utf8 -m src.context_audit --symbol evaluate_sla_status
 uv run python -X utf8 -m src.context_audit --compare-formats
 uv run python -X utf8 -m src.incident_repository --records 2000 --iterations 2   # quick benchmark smoke (SC-001: --records 20000 --iterations 20; add --database-url <postgresql://…> for SC-005 on a disposable DB)
@@ -221,6 +264,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
 - `src/incident_repository.py` — benchmark harness only (spec 002 SC-001, spec 004 SC-005). It composes `SQLiteIncidentRepository` (or `create_repository(--database-url)`) + `IncidentService` + `FixedClock`, seeds synthetic incidents via `save_incident`, runs `vacuum_analyze()` on PostgreSQL, and prints the average and p95 with and without a filter. It contains no SQL; persistence lives in `src/adapters/outbound/`.
 - Runtime files: `Dockerfile` (`python:3.12-slim`, `uv` 0.13.8, `uv sync --frozen --no-dev --no-install-project`, non-root UID 10001, `uvicorn … --host 0.0.0.0`), `.dockerignore`, `docker-compose.yml` (`db` with `initdb --locale=C`, `pgdata` volume, `pg_isready`, image `pgvector/pgvector:pg16`, published on loopback `${DB_HOST_PORT:-5433}` so the local MCP server can share it; `api` with `service_healthy`, a Python `/health` healthcheck and loopback-only publish; `db-test` under profile `test`, same image). Docker tests give each isolated project free `API_HOST_PORT`/`DB_HOST_PORT`, so they coexist with a running runtime.
 - `evals/` (spec 008, outside `src/` and its Ruff boundaries) — `seed_corpus.py`: `EVAL_DATABASE_URL` guard (`postgresql://`, `dbname` ending in `_eval`, case-sensitive, never equal to `DATABASE_URL` by string or `(host, port, dbname)`; never falls back to `DATABASE_URL`), `reset_eval_tables` (re-checks the guard, constant `TRUNCATE` of `incidents`/`incident_embeddings` only if they exist, keeps `sla_policies`), `load_eval_corpus` (frozen metadata of 8 canonical ids; `INC-1006`/`INC-1008` validated but excluded as duplicate queries; `eval_fixture_invalid` otherwise), `seed_eval_corpus` (injectable: `save_incident` upsert, then `index_incident`) and `prepare_eval_environment` (health probe **before** reset, so the demo `INC-2001…2008` seeded on init is wiped). `load_seed_corpus` is an alias of `load_eval_corpus` (spec 011). Errors are `EvalSeedError(code, message, field)` (also a `ValueError` since spec 011), printed as `error [code] field: message`, never with the URL or key.
+- `evals/` as a whole is governed by constitution Principle VII (4.1.0) / `docs/constitution.md` Art. 3.8: isolated `eval` profile, dual scorers + judge, offline tests, periodic human audit of the judge.
 - `evals/inspect_eval.py` (spec 010) — read-only MLflow inspector: `load_experiment_report` (I/O), pure `select_latest_runs`/`latest_metrics`/`is_evaluation_trace`/`case_from_trace` and pure `render_experiment_markdown(experiment_name, runs)`; own `InspectEvalError` (same `[code] field: message` format as `EvalSeedError`, which it can't import without psycopg). Redefines `EXPERIMENT_NAME`/`DEFAULT_TRACKING_URI`/`TRACKING_URI_ENV`; E12 asserts they match `run_dedup_eval`.
 - `src/context_audit.py` — AST-based LSP emulation plus `tiktoken` token counting (scans `src/` recursively).
 

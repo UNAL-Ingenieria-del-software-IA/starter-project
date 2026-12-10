@@ -211,7 +211,8 @@ terminado.
 DEBE expresar, como mínimo, que `src/domain/` no importa frameworks, E/S, `os`,
 `sqlite3` ni `psycopg`; que `src/application/` y `src/adapters/inbound/` no importan
 `sqlite3` ni `psycopg`; y que `src/domain/` y `src/application/` no importan
-`src.adapters`.
+`src.adapters`; y que `src/domain/`, `src/application/` y `src/adapters/inbound/` no
+importan `mlflow` (Principio 7.2).
 La comprobación DEBE fallar de forma automática ante una importación prohibida; no
 basta con una convención documentada.
 
@@ -312,6 +313,85 @@ lenguaje de negocio, pero son la única garantía de disponibilidad y reproducib
 puerto añade comprensión semántica sin introducir red ni dependencias en el núcleo, y el
 respaldo conserva el comportamiento graduado cuando el proveedor no está.
 
+### VII. Evaluación de agentes aislada, dual y auditada
+
+**7.1 Fuera del núcleo de negocio.** Todo código de evaluación de agentes (corpus,
+siembra, scorers, jueces, ejecutores e inspectores de corridas) DEBE residir en el paquete
+`evals/`, en la raíz del repositorio y fuera de `src/` (ADR-008). `evals/` es un consumidor
+de desarrollo del sistema, como `tests/`: solo importa superficies públicas de `src/`
+(servicio, puertos, adaptadores). Ningún módulo de `src/` DEBE importar `evals/`, y
+`tests/test_spec_008_eval_seed_corpus.py::test_fr001_paquete_fuera_de_src` lo verifica. `evals/`
+puede componer repositorio, almacén vectorial y detectores por su cuenta. Es la única
+excepción reconocida a la raíz de composición del Principio 2.1, y no habilita a ningún
+otro módulo.
+
+**7.2 Veto estático a `mlflow`.** El SDK de evaluación (`mlflow`) se confina a `evals/` y
+`tests/`. Las reglas `TID251` (`flake8-tidy-imports.banned-api`) de `src/domain/ruff.toml`,
+`src/application/ruff.toml` y `src/adapters/inbound/ruff.toml` DEBEN prohibir `mlflow`.
+Cada mensaje cita el artículo que lo sustenta. Retirar o debilitar cualquiera de esos
+vetos exige enmienda de esta Constitución (Principios 4.2 y 4.4). Ningún adaptador de
+`src/adapters/outbound/` instrumenta experimentos de evaluación.
+
+**7.3 Infraestructura dedicada y base operativa intocable.** Las evaluaciones DEBEN
+ejecutarse contra contenedores dedicados declarados con `profiles: ["eval"]` en
+`docker-compose.yml`: la base `db-eval` (base `incidentops_eval`, volumen propio) y el
+servidor `mlflow` (imagen fijada, volumen propio). Ambos se publican solo en el loopback.
+`docker compose up -d` sin perfil NO DEBE levantarlos. La evaluación NUNCA se dirige a la
+base operativa `db` ni a su volumen. Por eso `EVAL_DATABASE_URL` DEBE ser `postgresql://`,
+con un nombre de base terminado en `_eval` y distinto de `DATABASE_URL` (por cadena y por
+`(host, puerto, base)`). Nunca recurre a `DATABASE_URL` como respaldo. Truncar y resembrar
+solo ocurren tras revalidar esa guarda.
+
+**7.4 Evaluación dual: scorers deterministas + LLM-as-a-Judge.** Toda evaluación de
+agentes DEBE combinar:
+
+- **scorers deterministas** sobre los contratos estructurados del sistema (por ejemplo
+  `is_duplicate`, `duplicate_of`, `possible_duplicates`, `severity`, `component`): misma
+  corrida sobre el mismo corpus ⇒ mismas métricas exactas;
+- **un juez LLM-as-a-Judge** sobre las justificaciones, cuyo modelo se parametriza con
+  `GEMINI_JUDGE_MODEL`. Un valor por defecto documentado se admite solo cuando la variable
+  falta o está vacía. El modelo efectivo queda registrado en cada corrida.
+
+El veredicto del juez complementa las métricas exactas y nunca las sustituye. Una corrida
+sin scorers deterministas no es una evaluación válida. Un fallo del juez (sin red, sin
+clave o con cuota agotada) DEBE permitir correr solo los scorers deterministas (por ejemplo
+con `--skip-judge`) sin alterar sus resultados.
+
+**7.5 Pruebas unitarias 100 % offline.** Scorers, jueces, guardas de entorno, carga del
+corpus, ejecutores e inspectores DEBEN tener pruebas automatizadas en `tests/` que corran
+sin red, sin credenciales y sin los contenedores del perfil `eval`. Usan dobles
+deterministas del juez, del servidor de seguimiento y de la base. Ninguna prueba de
+`uv run pytest -v` DEBE llamar al proveedor de modelos ni a un servidor MLflow real. Las
+pruebas de integración que sí los necesitan llevan el marcador `eval`. Sin su
+infraestructura se omiten de forma visible y nunca cuentan como cobertura unitaria
+(Principio 3.6).
+
+**7.6 Auditoría periódica contra juicio humano.** El juez LLM solo es válido mientras su
+acuerdo con el juicio humano esté medido. Una persona DEBE calificar a mano una muestra de
+los casos calificados por el juez y registrar la tasa de acuerdo junto con la versión del
+juez. El registro va en la especificación de evaluación vigente o en su anexo versionado,
+nunca solo en `evals/reports/`, que está ignorado por git. La auditoría DEBE repetirse al
+menos:
+
+- en cada hito que use la métrica del juez para decidir;
+- al cambiar `GEMINI_JUDGE_MODEL`, la instrucción del juez o el corpus.
+
+Mientras la auditoría esté ausente o vencida, la métrica del juez es informativa y no
+justifica activar un agente por defecto.
+
+**7.7 Privacidad de la evaluación.** Las trazas de MLflow guardan títulos y `raw_text` en
+un servidor sin autenticación, así que solo se admite el loopback. Ningún script de
+`evals/` imprime ni registra `EVAL_DATABASE_URL`, `DATABASE_URL`, la URI de seguimiento con
+credenciales ni la clave del proveedor. Los errores se emiten como
+`error [<código>] <campo>: <mensaje>`. El envío de texto de incidentes al juez es egreso
+de datos y requiere el ADR de stack (T5). Mientras no exista, sigue siendo una desviación
+abierta (D-G11).
+
+**Rationale:** el Principio VI garantiza que el sistema funciona sin el agente, pero no dice
+si el agente lo mejora. Responderlo exige comparar estrategias con métricas reproducibles.
+Esa comparación no debe contaminar el núcleo ni los datos operativos, ni confiar en un juez
+automático que nadie ha contrastado con criterio humano.
+
 ## Restricciones tecnológicas
 
 **T1 Runtime.** Python >=3.10 gestionado con `uv`; `uv sync` DEBE ser reproducible.
@@ -335,7 +415,8 @@ exige su propio ADR (T5).
 **T4 Confinamiento.** FastAPI, Pydantic, Typer, Uvicorn, httpx y pytest se confinan a
 `src/adapters/inbound/` y `tests/`. `psycopg` se confina a `src/adapters/outbound/` y a
 `tests/`. Los SDKs de LLM y `langgraph` se confinan a `src/adapters/outbound/` y a
-`tests/`; el SDK de MCP, a `src/adapters/inbound/`. Ningún artículo de esta Constitución
+`tests/`; el SDK de MCP, a `src/adapters/inbound/`; el SDK de evaluación (`mlflow`), a
+`evals/` y `tests/` (Principio VII). Ningún artículo de esta Constitución
 autoriza a `domain/` o `application/` a importarlos. Este confinamiento no autoriza
 dependencias nuevas: rige T5.
 
@@ -371,10 +452,16 @@ uv run uvicorn src.main:app --host 127.0.0.1 --port 8080
 docker compose up -d --build --wait
 uv run python -X utf8 -m pytest -v -m postgres
 uv run python -X utf8 -m pytest -v -m docker
+docker compose --profile eval up -d --wait db-eval mlflow
+uv run --env-file .env python -X utf8 -m evals.run_dedup_eval [--skip-judge]
+uv run --env-file .env python -X utf8 -m pytest -v -m eval
 ```
 
-Los dos últimos necesitan PostgreSQL de pruebas (`INCIDENTOPS_TEST_POSTGRES_URL`) y
-Docker con Compose v2; sin ellos, sus casos se omiten de forma visible (Principio 3.6).
+`-m postgres` y `-m docker` necesitan PostgreSQL de pruebas
+(`INCIDENTOPS_TEST_POSTGRES_URL`) y Docker con Compose v2. Los tres últimos necesitan el
+perfil `eval`, y la corrida con juez y `-m eval` necesitan además la clave del proveedor
+(Principio VII). Sin esa infraestructura, sus casos se omiten de forma visible
+(Principio 3.6).
 
 **F3 Contrato de canales.** REST expone `POST /v1/triage`, `GET /v1/health`,
 `GET /api/v1/incidents/summary` (parámetros `component` y `reference_time`),
@@ -402,7 +489,8 @@ src/` pasa; (b) `uv run pytest -v` pasa; (c) los oráculos de dominio del Princi
 pasan; (d) no existe lógica de triaje, SLA o duplicados fuera de `domain/`, salvo los
 clasificadores con IA que cumplen el Principio VI; (e) REST, CLI y MCP producen la misma
 clasificación dentro de una misma composición; (f) ADR, especificación y documentación
-están actualizados.
+están actualizados; (g) si el cambio toca `evals/` o un agente evaluado, sus pruebas
+offline del Principio 7.5 pasan y ningún módulo de `src/` importa `evals/` ni `mlflow`.
 
 **F5 Trazabilidad.** `AGENTS.md` es la guía operativa de comandos y mapa de código;
 esta Constitución manda en lo normativo. Los ADR no se reescriben: se reemplazan.
@@ -424,7 +512,7 @@ impacto revisado y retirado antes de confirmar; (5) ejecución de
 `MINOR` para principios o secciones nuevas, o guía ampliada materialmente;
 `PATCH` para aclaraciones, correcciones de redacción o refinamientos no semánticos.
 
-**Revisión de cumplimiento.** Toda revisión DEBE verificar los Principios I–VI y las
+**Revisión de cumplimiento.** Toda revisión DEBE verificar los Principios I–VII y las
 restricciones T1–T7. Un cambio que los incumpla no se integra. La complejidad añadida
 DEBE justificarse frente a la alternativa más simple.
 
@@ -454,4 +542,12 @@ edita; sus filas sobre `find_open_duplicates` y el catálogo de puertos quedan
 desplazadas por esta Constitución hasta que un ADR las reemplace. Mientras ese ADR no
 exista, el criterio F4 (f) no se cumple para H003.
 
-**Version**: 4.0.0 | **Ratified**: 2026-11-23 | **Last Amended**: 2026-11-30
+**Desviación abierta: stack de evaluación sin ADR de stack.** El Principio VII se apoya en
+ADR-008 (`docs/adr/008-plataforma-evaluacion-agentes-mlflow-autohospedado.md`), aceptado el
+2026-12-09, así que la enmienda 4.1.0 cumple el punto (2) de la Enmienda. ADR-008 no
+registra la dependencia `mlflow` ni el egreso de texto de incidentes al juez (D-G10, D-G11):
+eso sigue correspondiendo al ADR de stack (T5). Mientras tanto, el criterio F4 (f) no se
+cumple para specs 008–012. `docs/constitution.md` recoge el principio en su Art. 3.8 y esta
+desviación en su Art. 4.4.
+
+**Version**: 4.1.0 | **Ratified**: 2026-11-23 | **Last Amended**: 2026-12-09
