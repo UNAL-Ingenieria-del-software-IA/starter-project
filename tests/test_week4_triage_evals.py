@@ -186,6 +186,7 @@ class FakeMlflow:
         monkeypatch.setattr(mlflow, "start_run", self.start_run)
         monkeypatch.setattr(mlflow, "log_params", self.log_params)
         monkeypatch.setattr(mlflow, "log_metrics", self.log_metrics)
+        monkeypatch.setattr(mlflow, "trace", self.trace)
         monkeypatch.setattr(mlflow.genai, "evaluate", self.evaluate)
 
     @contextmanager
@@ -207,6 +208,11 @@ class FakeMlflow:
         assert self._current is not None
         self.params[self._current] = dict(params)
 
+    def trace(self, func: Any, name: Optional[str] = None) -> Any:
+        """Sin exportar trazas: registra el nombre del span y devuelve la función tal cual."""
+        self.events.append(("trace", name))
+        return func
+
     def log_metrics(self, metrics: Dict[str, Any]) -> None:
         assert self._current is not None
         self.metrics[self._current] = dict(metrics)
@@ -216,6 +222,9 @@ class FakeMlflow:
         self.scorers[self._current] = [item.name for item in scorers]
         totals: Dict[str, List[float]] = {}
         per_case: List[Dict[str, str]] = []
+        # Como MLflow 3: una llamada previa con la primera fila valida `predict_fn`; no debe
+        # contarse como otro caso en `answered_by_*`.
+        predict_fn(**data[0]["inputs"])
         for row in data:
             outputs = predict_fn(**row["inputs"])
             values = {}
@@ -595,7 +604,7 @@ def test_bdd_e13_evaluar_no_persiste(fake_mlflow: FakeMlflow) -> None:
 
     assert outcome.results[RUN_BASELINE]["answered_by_baseline"] == 10
     assert outcome.results[RUN_AGENT]["answered_by_agent"] == 10
-    assert search.search_calls == 10
+    assert search.search_calls == 11  # 10 casos + la llamada de validación de MLflow
     assert search.index_calls == 0
     assert repository.total_calls == 0
 
@@ -635,6 +644,7 @@ def test_bdd_e14_dos_corridas_sin_modificar_src(fake_mlflow: FakeMlflow, monkeyp
     assert ("experiment", EXPERIMENT_NAME) in fake_mlflow.events
     assert fake_mlflow.events.index(("prepare", None)) < fake_mlflow.events.index(("start_run", RUN_BASELINE))
     assert fake_mlflow.runs == [RUN_BASELINE, RUN_AGENT]
+    assert fake_mlflow.events.count(("trace", "predict_fn")) == 2  # una traza explícita por corrida
     expected_params = {
         "classifier",
         "dataset",

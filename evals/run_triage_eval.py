@@ -240,20 +240,25 @@ class RulesBaselineClassifier:
 
 @dataclass(frozen=True)
 class ClassifierRuntime:
-    """Clasificador de una corrida. Inmutable salvo el conteo por estrategia, con candado (R6)."""
+    """Clasificador de una corrida. Inmutable salvo la estrategia por caso, con candado (R6).
+
+    Guarda la última estrategia publicada **por `incident_id`**: MLflow llama una vez de más a
+    `predict_fn` para validarla antes de evaluar, y esa llamada no debe contar como otro caso.
+    """
 
     label: str
     classifier: TriageClassifierPort
-    counts: Counter = field(default_factory=Counter, compare=False)
+    strategies: Dict[str, str] = field(default_factory=dict, compare=False)
     _lock: Any = field(default_factory=threading.Lock, compare=False, repr=False)
 
-    def record(self, strategy: str) -> None:
+    def record(self, incident_id: str, strategy: str) -> None:
         with self._lock:
-            self.counts[strategy] += 1
+            self.strategies[incident_id] = strategy
 
     def count_metrics(self) -> Dict[str, int]:
         with self._lock:
-            return {metric: self.counts.get(strategy, 0) for strategy, metric in COUNT_METRICS.items()}
+            counts = Counter(self.strategies.values())
+        return {metric: counts.get(strategy, 0) for strategy, metric in COUNT_METRICS.items()}
 
 
 _ACTIVE: Optional[ClassifierRuntime] = None
@@ -286,7 +291,7 @@ def predict_fn(incident_id: str, raw_text: str, source_incident_id: Optional[str
         outputs["strategy"] = relabel
     outputs["rationale"] = "\n".join(outputs["analysis"])
     outputs["source_incident_id"] = source_incident_id
-    runtime.record(outputs["strategy"])
+    runtime.record(incident_id, outputs["strategy"])
     return outputs
 
 
@@ -419,7 +424,11 @@ def _run_one(
     with use_classifier(runtime):
         with mlflow.start_run(run_name=runtime.label) as run:
             mlflow.log_params(dict(params))
-            result = mlflow.genai.evaluate(data=dataset, predict_fn=predict_fn, scorers=scorers)
+            # Traza explícita: si no, MLflow ve la traza del autolog de Gemini al validar
+            # `predict_fn`, no la envuelve y cuelga las evaluaciones de `generate_content`, sin
+            # entradas, salidas ni `rationale` del caso. Las llamadas a Gemini quedan como hijas.
+            traced_predict = mlflow.trace(predict_fn, name="predict_fn")
+            result = mlflow.genai.evaluate(data=dataset, predict_fn=traced_predict, scorers=scorers)
             counts = runtime.count_metrics()
             mlflow.log_metrics(dict(counts))
             run_id = getattr(getattr(run, "info", None), "run_id", None) or getattr(result, "run_id", None)
