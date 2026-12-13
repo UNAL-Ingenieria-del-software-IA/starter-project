@@ -29,6 +29,13 @@ SAMPLE_DATA_PATH = PROJECT_ROOT / "data" / "sample_incidents.json"
 FIXED_NOW = datetime(2026, 11, 5, 9, 0)
 
 
+@pytest.fixture(autouse=True)
+def _tracing_apagado(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un `.env` con trazas encendidas no las activa en las pruebas offline (Principio 7.5)."""
+    if request.node.get_closest_marker("eval") is None:
+        monkeypatch.delenv("MLFLOW_TRACING_ENABLED", raising=False)
+
+
 @pytest.fixture
 def fixed_now() -> datetime:
     return FIXED_NOW

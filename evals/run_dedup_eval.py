@@ -58,6 +58,7 @@ from src.adapters.outbound.langgraph_duplicate_detector import (
     GeminiDuplicateVerifier,
     LangGraphDuplicateDetector,
 )
+from src.adapters.outbound.observability import configure_mlflow_tracing
 from src.adapters.outbound.pgvector_semantic_store import (
     DEFAULT_EMBEDDING_MODEL,
     PgVectorIncidentSemanticStore,
@@ -429,7 +430,10 @@ def _run_one(
     try:
         with mlflow.start_run(run_name=run_name) as run:
             mlflow.log_params(dict(params))
-            result = mlflow.genai.evaluate(data=dataset, predict_fn=predict_fn, scorers=scorers)
+            # Traza explícita: con el autolog de LangGraph, MLflow ve la traza del grafo, no envuelve
+            # `predict_fn` y cuelga las evaluaciones de ella (mismo caso que spec 012).
+            traced_predict = mlflow.trace(predict_fn, name="predict_fn")
+            result = mlflow.genai.evaluate(data=dataset, predict_fn=traced_predict, scorers=scorers)
             run_id = getattr(getattr(run, "info", None), "run_id", None) or getattr(result, "run_id", None)
     finally:
         use_detector(None)
@@ -456,6 +460,9 @@ def run_evaluation(
     os.environ.setdefault(MAX_WORKERS_ENV, "1")
     mlflow.set_tracking_uri((os.environ.get(TRACKING_URI_ENV) or "").strip() or DEFAULT_TRACKING_URI)
     mlflow.set_experiment(EXPERIMENT_NAME)
+    # `predict_fn` crea el detector dentro de `evaluate`, que revierte al salir un autolog activado
+    # allí. Por eso se activa antes (no-op sin MLFLOW_TRACING_ENABLED).
+    configure_mlflow_tracing()
 
     prepare()
     components = open_components()

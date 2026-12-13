@@ -120,7 +120,7 @@ El paquete `evals/` compara las estrategias deterministas con los agentes LangGr
 - `db-eval`, en `127.0.0.1:5434`, con la base `incidentops_eval`;
 - `mlflow`, en `127.0.0.1:5000`.
 
-Copia `.env.example` a `.env` y completa `EVAL_DATABASE_URL` y `GEMINI_API_KEY`. `GEMINI_JUDGE_MODEL` elige el modelo del juez: conviene que sea distinto de `GEMINI_MODEL` y que acepte instrucciones de sistema (no uses modelos de voz `*-tts`).
+Copia `.env.example` a `.env` y completa `EVAL_DATABASE_URL` y `GEMINI_API_KEY`. `GEMINI_JUDGE_MODEL` elige el modelo del juez: conviene que sea distinto de `GEMINI_MODEL` y que acepte instrucciones de sistema (no uses modelos de voz `*-tts`). Con `MLFLOW_TRACING_ENABLED=true`, los agentes LangGraph registran además sus trazas en MLflow (apagado por defecto). Esas trazas guardan el texto de los incidentes: úsalo solo con un servidor local.
 
 ```bash
 docker compose --profile eval up -d --wait db-eval mlflow

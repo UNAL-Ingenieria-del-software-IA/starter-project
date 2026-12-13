@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Literal, Optional, Protocol, Sequence, Tuple
 from langgraph.graph import END, START, StateGraph
 
 from src.adapters.outbound.heuristic_duplicate_detector import HeuristicDuplicateDetector
+from src.adapters.outbound.observability import configure_mlflow_tracing
 from src.application.ports import (
     SEARCH_LIMIT_MAX,
     DuplicateDetectionResult,
@@ -171,6 +172,8 @@ class LangGraphDuplicateDetector:
         model: str = DEFAULT_CHAT_MODEL,
         llm_timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS,
     ) -> None:
+        # Antes de compilar el grafo; no-op sin MLFLOW_TRACING_ENABLED y respeta el experimento activo.
+        configure_mlflow_tracing()
         self._heuristic = HeuristicDuplicateDetector(repository)
         self._semantic = semantic_search
         key = (api_key or "").strip()

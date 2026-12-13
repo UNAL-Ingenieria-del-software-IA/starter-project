@@ -103,7 +103,7 @@ reglas para la evaluación de agentes:
   nunca lo importa;
 - `mlflow` está vetado por TID251 en `src/domain/`, `src/application/` y
   `src/adapters/inbound/` (no quitar esos vetos sin enmienda), y se confina a `evals/` y
-  `tests/`;
+  `tests/` (única excepción de hecho: `src/adapters/outbound/observability.py`, D-G13);
 - las evaluaciones corren solo contra el perfil `eval` (`db-eval`, `mlflow`, en el
   loopback), nunca contra `db`;
 - se combinan scorers deterministas sobre contratos con un juez parametrizado por
@@ -136,6 +136,23 @@ entradas, salidas y expectativas. Detalles que no se ven en el código a simple 
 - La auditoría humana vive en `evals/datasets/triage_judge_audit.json` (no se entrega; la crea
   una persona) **y** como fila en §7 de la spec. Sin ella, el juez es informativo.
 Hasta que el ADR de stack lo cubra, F4 (f) no se cumple para spec 012.
+
+**Open governance deviation (D-G13, trazabilidad MLflow en runtime):**
+`src/adapters/outbound/observability.py` importa `mlflow` dentro de `src/`, contra el Principio
+7.2, T4 y F4 (g) de `.specify/memory/constitution.md` y el Art. 3.8 de `docs/constitution.md`,
+sin ADR ni spec previa (F1). Decisión del usuario del 2026-12-13. Los vetos TID251 de las tres
+capas no cambian y `test_mlflow_confinado_a_observability` limita la excepción a ese archivo.
+Está apagada por defecto (`MLFLOW_TRACING_ENABLED=false`: no importa `mlflow` ni abre red).
+Encendida amplía D-G11: las trazas guardan títulos, `raw_text` y prompts de incidentes
+**operativos** en un servidor sin autenticación, así que solo se usa en el loopback. Detalles que
+no se ven a simple vista:
+- `create_incident_service()` fija URI y experimento solo si compone agentes; los constructores
+  llaman a `configure_mlflow_tracing()` sin argumentos para no pisar el experimento de una
+  evaluación.
+- `run_dedup_eval` la llama antes de `evaluate`: MLflow revierte al salir un autolog que se activa
+  dentro (el detector se construye en `predict_fn`).
+- Si el servidor no responde al arrancar, avisa una vez y sigue sin trazas hasta reiniciar.
+Hasta que un ADR lo cubra, F4 (f) y (g) no se cumplen para este cambio.
 
 ## Commands (run from the repo root)
 
@@ -172,6 +189,7 @@ uv run python -X utf8 -m src.incident_repository --records 2000 --iterations 2  
 
 - `DATABASE_URL` selects the store (`src/adapters/outbound/factory.py`, `create_repository`): default (unset or empty) `sqlite:///:memory:`, seeded with demo incidents `INC-2001`…`INC-2008` (reference instant `2026-11-24T09:00:00`); `sqlite:///<path>` opens a file and seeds nothing; `postgresql://…` selects PostgreSQL, which creates its schema and seeds the demo only if `incidents` is empty, on the first successful connection. Any other scheme (including `postgres://`) or a malformed PostgreSQL URL fails at startup (CLI exit `4`, uvicorn refuses to start); the message names the scheme, never the URL. Never print or log `DATABASE_URL`: it carries credentials.
 - Semantic search (spec 006/007) turns on only with `DATABASE_URL=postgresql://…` **and** a non-empty `GEMINI_API_KEY`. `factory.create_incident_service()` then composes `PgVectorIncidentSemanticStore` + `LangGraphDuplicateDetector` + `LangGraphTriageAgent` (`create_triage_classifier`), and otherwise `HeuristicDuplicateDetector` + `RuleBasedTriageClassifier` (triage bodies then say `"strategy": "heuristic"`). `GEMINI_EMBEDDING_MODEL` overrides `gemini-embedding-001`; `GEMINI_MODEL` overrides `gemini-3.5-flash-lite`. Otherwise creation bodies carry `"semantic_search": "disabled"`. It never changes `is_duplicate`/`duplicate_of`, exit codes or HTTP status, and health probes ignore it. Never print or log `GEMINI_API_KEY`.
+- `MLFLOW_TRACING_ENABLED` (`1`/`true`/`yes`/`on`; default off) turns on MLflow traces for both LangGraph agents (D-G13). The runtime uses `MLFLOW_TRACKING_URI` (default `http://127.0.0.1:5000`; avoid `localhost` on Windows: each new connection tries `::1` first and takes 2 s, which during evals, where spans are exported synchronously, eats the LLM timeout and causes spurious fallbacks) and `MLFLOW_EXPERIMENT_NAME` (default `incidentops-agents`), and sets `MLFLOW_HTTP_REQUEST_MAX_RETRIES=0`/`MLFLOW_HTTP_REQUEST_TIMEOUT=3` unless already defined, so a dead server cannot block startup. Importing `mlflow` adds several seconds to each CLI run. MLflow's own usage telemetry is disabled with `MLFLOW_DISABLE_TELEMETRY=true`. `docker-compose.yml` does not pass the flag to `api`. Never print or log the tracking URI.
 - Startup differs by channel (ADR-004, FR-019): the HTTP app starts **degraded** (`build_service(require_health=False)`) even if the store is down, and `GET /health` reports it; the MCP server starts degraded too and its `check_health` tool reports it; the CLI keeps fail-fast (`StoreUnavailableError` → exit `4`) except `health`, which prints the `unavailable` body to stdout and exits `4`.
 
 - Always use `-m src.<module>`; files import via `from src...`, so `uv run python src/foo.py` or running from inside `src/` fails. `pyproject.toml` sets `package = false`, so the package is not installed; pytest finds `src` via `[tool.pytest.ini_options] pythonpath = ["."]`.
@@ -254,6 +272,7 @@ Dependencies point inward: `adapters → application → domain`; only `src/main
     - Graph compiled once: `retrieve_similar_incidents` (`only_open=False`, threaded ≤ 2 s; failure → empty context, never fallback) → `classify_with_llm` (one provider call, threaded ≤ 8 s) → `END`, or → `fallback_rules` (rules result unchanged except `strategy="heuristic_fallback"`, `similar_incident_ids=()`).
     - The verdict (`_TriageVerdict`, private Pydantic, D-G6) declares only `severity`/`component`/`impact_kind`/≤ 3 `notes`; anything missing, extra or unknown discards it whole. Team, action, key and analysis are derived in the domain; final severity is the most critical of verdict and rules (critical floor). Last analysis note: `Lectura semántica: …` (≤ 160 chars, ids and context text scrubbed). `similar_incident_ids` = ids of the context delivered to the model (≤ 3).
     - Default provider `GeminiTriageVerdictProvider` (lazy `ChatGoogleGenerativeAI(...).with_structured_output`); empty `api_key` without an injected provider → always fallback. Tests inject `FakeVerdictProvider` (`tests/doubles.py`). Logger `incidentops.triage`: label, strategy, context count, duration and exception types only.
+  - `observability.py` — `is_mlflow_tracing_enabled()`, `configure_mlflow_tracing(tracking_uri=None, experiment_name=None)` (idempotent, never raises, logs only the exception type in `incidentops.observability`) and `record_trace_attributes(attributes)` (active span or no-op; skips non-JSON values; ids, strategies and counts only; no caller yet). Only module in `src/` that imports `mlflow`, always inside functions (D-G13). Both agents submit to their thread pools through `contextvars.copy_context().run`, so Gemini spans nest under the graph.
   - `semantic_duplicate_detector.py` — `SemanticDuplicateDetector(repository, semantic_search=None)` (spec 006; no longer composed by default, still used by spec 006 tests):
     - Order: key duplicates, then `get_incident` + `index_incident`, then `search_similar` excluding itself. It drops ids already in `duplicate_of` and caps the list at 5.
     - Any semantic failure becomes `"unavailable"`, logged with the exception type only.

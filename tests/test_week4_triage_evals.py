@@ -680,11 +680,13 @@ def test_bdd_e14_dos_corridas_sin_modificar_src(fake_mlflow: FakeMlflow, monkeyp
     run_evaluation(skip_judge=True, prepare=lambda: None, open_components=lambda: _components(_default_agent()))
     assert os.environ[MAX_WORKERS_ENV] == "4"
 
+    # D-G13: el módulo de trazabilidad es el único de src/ que puede importar mlflow.
+    observability = REPO_ROOT / "src" / "adapters" / "outbound" / "observability.py"
     offenders = [
         f"{path.relative_to(REPO_ROOT)}: {name}"
         for path in (REPO_ROOT / "src").rglob("*.py")
         for name in _imports_of(path)
-        if name.split(".")[0] in {"evals", "mlflow"}
+        if name.split(".")[0] in ({"evals"} if path == observability else {"evals", "mlflow"})
     ]
     assert offenders == []
 

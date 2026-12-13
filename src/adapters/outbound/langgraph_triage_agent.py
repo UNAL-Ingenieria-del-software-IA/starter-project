@@ -29,6 +29,7 @@ la clave (RNF-010).
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
@@ -43,6 +44,7 @@ from typing import Any, Callable, Dict, List, Literal, Mapping, NamedTuple, Opti
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.adapters.outbound.observability import configure_mlflow_tracing
 from src.application.ports import IncidentSemanticSearchPort, SimilarIncidentMatch, TriageClassifierPort
 from src.domain.models import SEVERITY_ORDER, IncidentReport, SeverityLevel, TriageResult
 from src.domain.triage_rules import (
@@ -282,6 +284,8 @@ class LangGraphTriageAgent:
         context_limit: int = DEFAULT_CONTEXT_LIMIT,
         min_similarity: float = DEFAULT_MIN_SIMILARITY,
     ) -> None:
+        # Antes de compilar el grafo; no-op sin MLFLOW_TRACING_ENABLED y respeta el experimento activo.
+        configure_mlflow_tracing()
         self._semantic = semantic_search
         self._fallback = fallback
         key = (api_key or "").strip()
@@ -323,7 +327,9 @@ class LangGraphTriageAgent:
 
     def _retrieve_similar_incidents(self, state: TriageGraphState) -> Dict[str, Any]:
         report = state["report"]
+        # copy_context: los hilos heredan el contexto del llamador (p. ej., la traza activa de MLflow).
         future = _CONTEXT_EXECUTOR.submit(
+            contextvars.copy_context().run,
             self._semantic.search_similar,
             report.raw_text,
             limit=self._context_limit,
@@ -350,7 +356,9 @@ class LangGraphTriageAgent:
         if provider is None:
             return {"result": None, "error": "VerdictProviderNotConfigured"}
         report, context = state["report"], state.get("context", ())
-        future = _VERDICT_EXECUTOR.submit(provider, report.raw_text, report.created_at, list(context))
+        future = _VERDICT_EXECUTOR.submit(
+            contextvars.copy_context().run, provider, report.raw_text, report.created_at, list(context)
+        )
         try:
             raw = future.result(timeout=self._llm_timeout)
         except FutureTimeoutError:
