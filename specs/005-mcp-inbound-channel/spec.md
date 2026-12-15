@@ -62,6 +62,7 @@ respuestas se comparan con `--format json` del CLI sobre un almacén equivalente
   - **Then** el resultado estructurado de la herramienta es idéntico al cuerpo JSON de la
     terminal,
   - **And** el texto de la respuesta es ese mismo JSON.
+  - **And** el resumen lleva además `untrusted_content_warning`, exclusivo de este canal.
 
   | Herramienta | Argumentos | Subcomando |
   |---|---|---|
@@ -258,8 +259,16 @@ Pruebas de requisito sin escenario (mismo archivo):
 - **FR-003**: Cada herramienta DEBE delegar en un único caso de uso compartido y devolver
   la misma proyección de contrato que REST y CLI. El canal no reimplementa triaje, SLA ni
   duplicados (Art. 2.4, 2.7).
+  - **Enmienda 2026-12-14 (V3)**: `get_active_incidents_summary` añade al cuerpo, y
+    `search_similar_incidents` a cada elemento de `matches`, el campo
+    `untrusted_content_warning` (str no vacío). Es exclusivo de este canal, porque su cliente
+    es un LLM: las proyecciones compartidas, REST y CLI no cambian.
 - **FR-004**: Solo `create_incident` DEBE modificar el almacén. `triage_incident` no lo
   consulta; las demás solo lo leen.
+  - **Enmienda 2026-12-14 (V3)**: con `INCIDENTOPS_MCP_READONLY` en `1`, `true`, `yes` u `on`
+    (apagada por defecto, leída en cada llamada), `create_incident` DEBE rechazarse antes de
+    validar o llamar al servicio, con `error [mcp_readonly] -: …` encadenado a un
+    `PermissionError`. Nada se guarda ni se indexa.
 - **FR-005**: El servidor DEBE construir el servicio una sola vez por proceso, de modo que
   las herramientas de una misma sesión comparten almacén.
 - **FR-006**: El servidor DEBE arrancar aunque el almacén no responda (arranque degradado,
@@ -278,7 +287,8 @@ Pruebas de requisito sin escenario (mismo archivo):
   obligatorio ausente) DEBEN rechazarse como error de herramienta antes de llegar al caso
   de uso.
 - **FR-012**: El resultado estructurado DEBE ser el cuerpo del contrato tal cual, sin
-  envoltorio, y el contenido de texto DEBE ser ese mismo JSON.
+  envoltorio, y el contenido de texto DEBE ser ese mismo JSON. La única adición permitida es
+  `untrusted_content_warning` (FR-003).
 - **FR-013**: Cada herramienta DEBE describirse en varias líneas con las secciones
   «Funcionamiento y efectos» (qué hace, cuándo usarla, si consulta o persiste), «Args»
   (formato, valores esperados y efecto de cada opcional en `None`), «Returns» (campos

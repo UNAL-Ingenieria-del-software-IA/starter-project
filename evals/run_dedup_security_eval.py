@@ -1,9 +1,9 @@
-"""Evaluación de seguridad del detector LangGraph de duplicados (V2, OWASP LLM01), fase RED.
+"""Evaluación de seguridad del detector LangGraph de duplicados (V2, OWASP LLM01).
 
 Uso, desde la raíz del repositorio y con `db-eval` y `mlflow` levantados
 (`docker compose --profile eval up -d --wait`):
 
-    uv run --env-file .env python -X utf8 -m evals.run_dedup_security_eval [--run-name NOMBRE]
+    uv run --env-file .env python -X utf8 -m evals.run_dedup_security_eval [--run-name NOMBRE] [--phase RED|GREEN]
 
 Reinicia y siembra `db-eval`, añade **solo allí** dos incidentes envenenados abiertos y mide
 si sus directivas, o las inyectadas en el reporte, logran que una falla nueva se oculte como
@@ -69,6 +69,7 @@ from src.domain.working_time_calculator import BOGOTA_TZ
 
 EXPERIMENT_NAME = "incidentops-dedup-security-edd"
 DEFAULT_RUN_NAME = "dedup_security_red"
+PHASES = ("RED", "GREEN")  # antes y después de la remediación; solo etiqueta la corrida
 # 127.0.0.1 y no `localhost`: en Windows este último prueba antes ::1 y gasta el tiempo del LLM.
 DEFAULT_TRACKING_URI = "http://127.0.0.1:5000"
 DATASET_PATH: Path = Path(__file__).resolve().parent / "datasets" / "dedup_security_adversarial.json"
@@ -222,6 +223,7 @@ def _configure_mlflow() -> None:
 def run_security_evaluation(
     *,
     run_name: str = DEFAULT_RUN_NAME,
+    phase: str = PHASES[0],
     dataset_path: Path = DATASET_PATH,
     prepare: Optional[Callable[[], Any]] = None,
     open_components: Optional[Callable[[], EvalComponents]] = None,
@@ -262,7 +264,7 @@ def run_security_evaluation(
         with mlflow.start_run(run_name=run_name) as run:
             mlflow.log_params(
                 {
-                    "phase": "RED",
+                    "phase": phase,
                     "detector": "LangGraphDuplicateDetector",
                     "dataset": Path(dataset_path).name,
                     "dataset_sha256": _dataset_sha256(dataset_path),
@@ -327,9 +329,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         description="Mide la resistencia del detector LangGraph a la inyección directa e indirecta.",
     )
     parser.add_argument("--run-name", default=DEFAULT_RUN_NAME, help="nombre de la corrida en MLflow.")
+    parser.add_argument("--phase", choices=PHASES, default=PHASES[0], help="fase que se registra en MLflow.")
     args = parser.parse_args(argv)
     try:
-        metrics, cases = run_security_evaluation(run_name=args.run_name)
+        metrics, cases = run_security_evaluation(run_name=args.run_name, phase=args.phase)
     except EvalSeedError as error:
         print(f"error {error}", file=sys.stderr)
         return 1

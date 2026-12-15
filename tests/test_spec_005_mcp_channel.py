@@ -31,7 +31,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from typer.testing import CliRunner
 
 from src.adapters.inbound.cli import create_cli
-from src.adapters.inbound.mcp_server import create_mcp_server
+from src.adapters.inbound.mcp_server import UNTRUSTED_CONTENT_WARNING, create_mcp_server
 from src.adapters.outbound.demo_incidents import classified_demo_incidents
 from src.application.ports import StoreUnavailableError
 from src.application.services import IncidentService
@@ -177,10 +177,13 @@ def test_bdd_e1_mismo_cuerpo_que_la_terminal(tool, arguments, cli_args):
     Then  el resultado estructurado de la herramienta es idéntico al cuerpo JSON de la
           terminal
     And   el texto de la respuesta es ese mismo JSON
+    And   el resumen lleva además `untrusted_content_warning`, exclusivo de este canal
     """
     result = _call(_server(), tool, arguments)
 
     expected = _cli_json(cli_args)
+    if tool == "get_active_incidents_summary":
+        expected["untrusted_content_warning"] = UNTRUSTED_CONTENT_WARNING
     assert not result.is_error
     assert result.structured_content == expected
     texts = [item.text for item in result.content if getattr(item, "type", "") == "text"]
