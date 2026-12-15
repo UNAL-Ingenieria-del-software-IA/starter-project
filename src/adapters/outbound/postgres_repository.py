@@ -209,7 +209,7 @@ class PostgresIncidentRepository:
         if connection is not None:
             try:
                 connection.close()
-            except Exception:  # noqa: BLE001 — cerrar una conexión rota no debe enmascarar el fallo.
+            except Exception:  # noqa: BLE001, S110 — cerrar una conexión rota no debe enmascarar el fallo.
                 pass
 
     @contextmanager

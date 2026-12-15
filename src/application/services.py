@@ -410,7 +410,8 @@ class IncidentService:
 
     def _index(self, incident: Incident, raw_text: str) -> None:
         """Indexa el incidente recién guardado; nunca aborta el registro (spec 007 FR-009)."""
-        assert self._semantic_store is not None
+        if self._semantic_store is None:
+            raise RuntimeError("El almacén semántico no está configurado.")
         try:
             self._semantic_store.index_incident(
                 incident.incident_id, incident.title, raw_text, incident.component, incident.status

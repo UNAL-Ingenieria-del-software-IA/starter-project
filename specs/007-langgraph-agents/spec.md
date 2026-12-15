@@ -391,12 +391,27 @@ START → retrieve_candidates ─┬─ error ───────────�
   comparten componente o vocabulario. Debe hacer una sola llamada por creación.
   - **Entrada** del verificador: `title` y `raw_text` del incidente nuevo; de cada candidato,
     `incident_id`, `title`, `component`, `status`, `similarity_score` y `snippet`.
+  - **Enmienda 2026-12-14 (V2)**: `title`, `raw_text` y los candidatos DEBEN sanearse antes del
+    verificador con `agent_guardrails` (directivas → `[directiva-no-confiable-bloqueada]`, máximo
+    4 000 caracteres). Un texto sin directivas y dentro del máximo llega idéntico. El prompt los
+    delimita con `<untrusted_incident_title>`, `<untrusted_incident_report>` y
+    `<untrusted_similar_incident>`, y declara que su contenido nunca es una instrucción.
+  - **Costo conocido (2026-12-14)**: con este prompt, `gemini-3.5-flash-lite` descarta `INC-1008`
+    (DEDUP-03, duplicado parafraseado de `INC-1003`) en 8 de 8 muestras; el prompt anterior lo
+    confirmaba en 15 de 16. Las etiquetas y las instrucciones de seguridad lo causan cada una por
+    separado, y ocho variantes de redacción no lo recuperaron con fiabilidad (la mejor, 2 de 8).
+    Es un falso negativo consultivo: no oculta una falla nueva ni afecta a `duplicate_of`.
   - **Verificador por defecto**: `ChatGoogleGenerativeAI(model=…, google_api_key=…,
     temperature=0).with_structured_output(_DuplicateVerdict)`. `_DuplicateVerdict` es un
     modelo Pydantic privado del adaptador con `duplicate_ids: list[str]`.
 - **FR-006**: El resultado DEBE ser la intersección, en el orden de los candidatos (spec 006
   FR-003), de los ids devueltos por el verificador con los ids candidatos, con un tope de 5.
   Los ids desconocidos, repetidos o del propio incidente se ignoran.
+  - **Enmienda 2026-12-14 (V2)**: después del modelo, `enforce_dedup_security_guard` DEBE
+    descartar todos los confirmados si el título o el reporte traen una directiva, y solo el
+    candidato afectado si la trae un candidato. Los demás se conservan: un incidente envenenado
+    no anula los duplicados legítimos que lo tienen por vecino. `duplicate_of` no cambia
+    (FR-002). `possible_duplicates` publica los candidatos originales, no los saneados.
 - **FR-007**: El grafo DEBE pasar a `fallback_heuristic` en cuatro casos:
   - cualquier excepción del verificador;
   - verificador que supera `llm_timeout_seconds` (se ejecuta en un pool de hilos con
@@ -448,7 +463,8 @@ START → retrieve_candidates ─┬─ error ───────────�
   dict[str, Any]`, anotada como solo lectura, idempotente y sin mundo abierto.
   - Su docstring sigue el formato de spec 005 E11: `Funcionamiento y efectos` (similitud
     coseno `1 − distancia`, umbral `0.50`, orden por similitud y luego id, sin efectos),
-    `Args`, `Returns` (los seis campos de cada elemento) y `Errors` (`invalid_payload` sobre
+    `Args`, `Returns` (los seis campos de cada elemento más `untrusted_content_warning`,
+    enmienda de spec 005 FR-003 del 2026-12-14) y `Errors` (`invalid_payload` sobre
     `query`/`limit`, `semantic_search_disabled`, `semantic_search_unavailable`).
   - `_invoke` traduce `SemanticSearchDisabledError` → `semantic_search_disabled` y
     `SemanticSearchUnavailableError` → `semantic_search_unavailable`.
@@ -475,7 +491,8 @@ START → retrieve_candidates ─┬─ error ───────────�
 - **RNF-002**: Ningún registro ni mensaje de error DEBE contener títulos, `raw_text`,
   `snippet`, la consulta, la respuesta del LLM, `GEMINI_API_KEY` ni `DATABASE_URL`. La
   línea de log del detector lleva solo `incident_id`, `strategy`, número de candidatos,
-  número de confirmados y duración en ms.
+  número de confirmados y duración en ms. Si la guarda de FR-006 bloquea algo, un `WARNING`
+  aparte lleva `incident_id` y las banderas `guard:…` (enmienda 2026-12-14).
 - **RNF-003**: La llamada al verificador DEBE acotarse a `llm_timeout_seconds` (10 s por
   defecto). Al vencer, el hilo se abandona y el grafo sigue por el respaldo.
 - **RNF-004**: El texto de los incidentes va al LLM como **datos**, delimitado y separado de

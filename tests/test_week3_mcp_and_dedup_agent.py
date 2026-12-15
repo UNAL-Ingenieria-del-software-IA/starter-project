@@ -482,7 +482,7 @@ def test_mcp_search_similar_incidents_encuentra_ambas_redacciones():
     Given INC-3101 e INC-3102 registrados por create_incident y un Redis sin relación
     When  se invoca search_similar_incidents con una tercera paráfrasis
     Then  devuelve solo los dos incidentes de correo, ordenados por similitud y luego por id
-    And   cada coincidencia trae los seis campos y un snippet de <= 160 caracteres
+    And   cada coincidencia trae los siete campos y un snippet de <= 160 caracteres
     And   la herramienta no indexa ni llama al LLM
     """
     llm = FakeRootCauseLLM()
@@ -503,7 +503,8 @@ def test_mcp_search_similar_incidents_encuentra_ambas_redacciones():
     scores = [match["similarity_score"] for match in body["matches"]]
     assert scores == sorted(scores, reverse=True) and min(scores) >= 0.50
     for match in body["matches"]:
-        assert set(match) == {"incident_id", "title", "component", "status", "similarity_score", "snippet"}
+        assert set(match) == {"incident_id", "title", "component", "status", "similarity_score", "snippet",
+                              "untrusted_content_warning"}
         assert len(match["snippet"]) <= 160 and match["status"] == "OPEN"
     assert store.index_calls == index_calls and llm.calls == llm_calls
 

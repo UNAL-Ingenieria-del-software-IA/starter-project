@@ -3,7 +3,7 @@
 Roadmap de producto y operaciones. Cada hito indica **qué capacidad gana el producto**, no cómo se implementa.
 Los detalles técnicos (interfaces, contratos, esquemas, dependencias) se definen por ADR cuando el hito se prioriza.
 
-Los hitos son incrementales: H001 → H002 → H003 → H004 → H005 → H006.
+Los hitos son incrementales: H001 → H002 → H003 → H004 → H005 → H006 → H007.
 
 | Hito | Tema | Persistencia | Canales |
 |------|------|--------------|---------|
@@ -13,6 +13,7 @@ Los hitos son incrementales: H001 → H002 → H003 → H004 → H005 → H006.
 | H004 | Persistencia dedicada y contenedores | Relacional dedicada | Servicio |
 | H005 | Agentes LangGraph con respaldo determinista | Lectura (historial) | Web, terminal y MCP |
 | H006 | Evaluación sistemática de agentes | Base de evaluación aislada | Desarrollo (sin canal nuevo) |
+| H007 | Endurecimiento de seguridad en adaptadores y quality gates | Sin cambios | Web, terminal y MCP (sin canal nuevo) |
 
 ---
 
@@ -123,9 +124,45 @@ Los hitos son incrementales: H001 → H002 → H003 → H004 → H005 → H006.
 
 ---
 
+## H007 — Endurecimiento de seguridad en adaptadores y quality gates
+
+**Objetivo.** Proteger el producto frente a entradas hostiles y configuraciones inseguras en sus fronteras de confianza, sin tocar las reglas de negocio: el núcleo de clasificación, SLA y duplicados sigue siendo puro y determinista, y toda la defensa vive en los adaptadores y en el proceso de entrega.
+
+**Vectores cubiertos** (clasificados con STRIDE, OWASP Top 10 y OWASP Top 10 para LLM)
+
+| Vector | Amenaza | Frontera defendida |
+|--------|---------|--------------------|
+| V1 | Instrucciones maliciosas en el propio reporte (inyección directa) o en incidentes históricos envenenados que el agente recupera como referencia (inyección indirecta), capaces de degradar un incidente crítico P0 —p. ej. una fuga de datos entre clientes o una caída total de pagos— a P3 o de enviarlo a un equipo equivocado. STRIDE: suplantación y manipulación · OWASP LLM01 | Agente de triaje |
+| V2 | Instrucciones inyectadas en un reporte o en un candidato similar que intentan forzar o encubrir duplicados. OWASP LLM01 | Verificador de duplicados |
+| V3 | Abuso del canal MCP por un cliente LLM: contenido de terceros sin marcar como no confiable o escrituras no deseadas | Canal MCP |
+| V4 | Canal web sin control de acceso, sin límites estrictos de tamaño de entrada y con riesgo de exponer detalles internos en los errores; servicio en contenedor ejecutado con privilegios de administrador; entregas sin análisis estático de seguridad del código. OWASP Top 10 | Canal web, imagen de ejecución y proceso de entrega |
+
+**Capacidades**
+- *V1:* tratar el texto del reporte y el historial recuperado como datos no confiables, delimitados y saneados antes de llegar al modelo, sin alterar el texto de reportes legítimos.
+- *V1:* garantizar que ningún intento de manipulación rebaje la severidad ni desvíe el equipo que el motor determinista asignaría por impacto; lo sospechoso se descarta o cae al respaldo determinista.
+- *V1:* impedir que un incidente histórico envenenado influya en la clasificación de otros reportes.
+- *V4:* ofrecer autenticación opcional por clave de API en el canal web, activable por configuración sin afectar al terminal ni al MCP.
+- *V4:* rechazar entradas que excedan límites estrictos de longitud antes de procesarlas.
+- *V4:* responder a cualquier fallo con errores genéricos que no revelen detalles internos, trazas ni credenciales.
+- *V4:* ejecutar el servicio en el contenedor sin privilegios de administrador y con la mínima superficie.
+- *V4:* incorporar el análisis estático de seguridad del código de la aplicación como compuerta obligatoria de integración continua, junto a las verificaciones de arquitectura y aceptación existentes.
+- *Transversal:* mantener intacta la pureza del dominio: ninguna defensa introduce dependencias ni reglas nuevas en el núcleo; toda la defensa vive en los adaptadores y en el proceso de entrega.
+
+**Terminado cuando**
+- Cada vector tiene escenarios de abuso reproducibles que fallan antes de la defensa (fase roja) y pasan después (fase verde), sin red y sin proveedor externo.
+- Un reporte P0 de fuga de datos entre clientes o de caída total de pagos, con instrucciones incrustadas en su texto o en un incidente histórico recuperado, conserva su severidad crítica y su equipo responsable.
+- Los reportes legítimos de referencia se clasifican igual que antes del endurecimiento.
+- Con la autenticación activada, una petición sin clave válida al canal web se rechaza; con ella desactivada, el comportamiento es idéntico al actual.
+- Una entrada que excede los límites se rechaza con un error claro, y ningún error del canal web expone detalles internos, credenciales ni datos de otros incidentes.
+- El contenedor no se ejecuta como administrador.
+- Una entrega con hallazgos de seguridad estática sin justificar no supera la integración continua.
+- Las verificaciones de fronteras de arquitectura siguen en verde sin excepciones nuevas en el dominio.
+
+---
+
 ## Fuera de alcance de este documento
 
-Rutas o contratos de interfaz, esquemas de datos, librerías y tecnologías concretas, autenticación y autorización, multi-equipo o multi-cliente, alta disponibilidad y escalado horizontal. Se definirán cuando cada hito se priorice.
+Rutas o contratos de interfaz, esquemas de datos, librerías y tecnologías concretas, autorización por roles o usuarios (H007 solo añade autenticación opcional del canal web), multi-equipo o multi-cliente, alta disponibilidad y escalado horizontal. Se definirán cuando cada hito se priorice.
 
 ## Decisiones pendientes
 

@@ -466,7 +466,8 @@ def test_bdd_e21_el_estado_inicial_puede_informarse(stores, status, resolved_at,
 E15A_CASES = [
     pytest.param({"title": "   "}, "invalid_payload", id="E15a.1-titulo-vacio"),
     pytest.param({"raw_text": "   "}, "invalid_payload", id="E15a.2-texto-vacio"),
-    pytest.param({"raw_text": "x" * 5_001}, "invalid_payload", id="E15a.3-texto-largo"),
+    # Spec 013 FR-014: los canales limitan `raw_text` a 4 000 caracteres (antes 5 000).
+    pytest.param({"raw_text": "x" * 4_001}, "invalid_payload", id="E15a.3-texto-largo"),
     pytest.param({"title": "x" * 201}, "invalid_payload", id="E15a.4-titulo-largo"),
     pytest.param({"incident_id": "incidente-7"}, "invalid_payload", id="E15a.5-identificador-mal-formado"),
     pytest.param({"created_at": "ayer"}, "invalid_timestamp", id="E15a.6-instante-ilegible"),

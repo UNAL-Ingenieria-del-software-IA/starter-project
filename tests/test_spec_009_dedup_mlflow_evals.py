@@ -137,6 +137,7 @@ class FakeMlflow:
         monkeypatch.setattr(mlflow, "set_experiment", lambda name: self.events.append(("experiment", name)))
         monkeypatch.setattr(mlflow, "start_run", self.start_run)
         monkeypatch.setattr(mlflow, "log_params", self.log_params)
+        monkeypatch.setattr(mlflow, "trace", self.trace)
         monkeypatch.setattr(mlflow.genai, "evaluate", self.evaluate)
 
     @contextmanager
@@ -152,6 +153,11 @@ class FakeMlflow:
 
         yield _Run()
         self._current = None
+
+    def trace(self, func: Any, name: Optional[str] = None) -> Any:
+        """Sin exportar trazas: registra el nombre del span y devuelve la función tal cual."""
+        self.events.append(("trace", name))
+        return func
 
     def log_params(self, params: Dict[str, Any]) -> None:
         assert self._current is not None
@@ -416,6 +422,7 @@ def test_bdd_e15_dos_corridas_nombradas(fake_mlflow: FakeMlflow) -> None:
     assert ("experiment", EXPERIMENT_NAME) in fake_mlflow.events
     assert ("uri", "http://mlflow-falso:5000") in fake_mlflow.events
     assert fake_mlflow.runs == [BASELINE_RUN_NAME, AGENT_RUN_NAME]
+    assert fake_mlflow.events.count(("trace", "predict_fn")) == 2  # una traza explícita por corrida
     assert fake_mlflow.scorers[BASELINE_RUN_NAME] == ["duplicate_decision_exact"]
     assert fake_mlflow.scorers[AGENT_RUN_NAME] == ["duplicate_decision_exact", "short_circuit_strategy"]
     for run in (BASELINE_RUN_NAME, AGENT_RUN_NAME):

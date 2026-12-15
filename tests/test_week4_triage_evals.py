@@ -147,6 +147,19 @@ VERDICT_PAYMENTS = {
 }
 
 
+def _payments_verdict_respecting_p0(raw_text: str, created_at: Any, context: Any) -> Dict[str, Any]:
+    """Veredicto fijo de pagos, salvo para un P0 de las reglas en otro componente.
+
+    Spec 013 FR-004 (2): el piso descarta un veredicto que cambia el componente de un P0
+    (aquí `INC-1007`, aislamiento multi-tenant). El doble responde ese componente para que
+    los 10 casos sigan respondidos por el agente; la aserción de E13 no cambia.
+    """
+    rules = RuleBasedTriageClassifier().classify_incident(IncidentReport("doble", raw_text))
+    if rules.severity == "P0" and rules.component != VERDICT_PAYMENTS["component"]:
+        return {**VERDICT_PAYMENTS, "component": rules.component}
+    return VERDICT_PAYMENTS
+
+
 def _agent(search: Any, provider: Any) -> LangGraphTriageAgent:
     return LangGraphTriageAgent(search, RuleBasedTriageClassifier(), provider, api_key="")
 
@@ -597,7 +610,7 @@ def test_bdd_e13_evaluar_no_persiste(fake_mlflow: FakeMlflow) -> None:
 
     repository = WriteCountingRepository()
     search = RecordingSemanticSearch([MATCH_1003])
-    agent = _agent(search, FakeVerdictProvider(VERDICT_PAYMENTS))
+    agent = _agent(search, FakeVerdictProvider(respond=_payments_verdict_respecting_p0))
     components = EvalComponents(search, agent, "chat-falso", "embedding-falso", (repository,))
 
     outcome = run_evaluation(skip_judge=True, prepare=lambda: None, open_components=lambda: components)
@@ -680,11 +693,13 @@ def test_bdd_e14_dos_corridas_sin_modificar_src(fake_mlflow: FakeMlflow, monkeyp
     run_evaluation(skip_judge=True, prepare=lambda: None, open_components=lambda: _components(_default_agent()))
     assert os.environ[MAX_WORKERS_ENV] == "4"
 
+    # D-G13: el módulo de trazabilidad es el único de src/ que puede importar mlflow.
+    observability = REPO_ROOT / "src" / "adapters" / "outbound" / "observability.py"
     offenders = [
         f"{path.relative_to(REPO_ROOT)}: {name}"
         for path in (REPO_ROOT / "src").rglob("*.py")
         for name in _imports_of(path)
-        if name.split(".")[0] in {"evals", "mlflow"}
+        if name.split(".")[0] in ({"evals"} if path == observability else {"evals", "mlflow"})
     ]
     assert offenders == []
 

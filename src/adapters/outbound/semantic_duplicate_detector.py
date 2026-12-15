@@ -75,7 +75,8 @@ class SemanticDuplicateDetector:
     def _semantic_matches(
         self, incident_id: str, title: str, raw_text: str, duplicate_of: Tuple[str, ...]
     ) -> Tuple[SimilarIncidentMatch, ...]:
-        assert self._semantic is not None
+        if self._semantic is None:
+            raise RuntimeError("La búsqueda semántica no está configurada.")
         incident = self._repository.get_incident(incident_id)
         if incident is None:
             raise LookupError("El incidente recién guardado no está en el almacén.")

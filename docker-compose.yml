@@ -102,6 +102,17 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
       GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-}
+      # Spec 013: clave X-API-Key opcional (≥ 16 caracteres; vacía = autenticación apagada)
+      # y trazas MLflow apagadas por defecto. Dentro de la red de Compose el servidor
+      # `mlflow` (perfil eval) se alcanza por su nombre, no por 127.0.0.1.
+      INCIDENTOPS_API_KEY: ${INCIDENTOPS_API_KEY:-}
+      MLFLOW_TRACING_ENABLED: ${MLFLOW_TRACING_ENABLED:-false}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI_CONTAINER:-http://mlflow:5000}
+    # Mínimo privilegio (spec 013 FR-016): sin capacidades de Linux ni escalada vía setuid.
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
     depends_on:
       db:
         condition: service_healthy

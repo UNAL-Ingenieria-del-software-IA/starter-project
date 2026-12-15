@@ -20,10 +20,15 @@ Arranque por canal (ADR-004, spec 004 FR-019): la API arranca degradada aunque e
 no responda (`require_health=False`) y lo informa `GET /health`; el servidor MCP arranca
 igual y lo informa la herramienta `check_health`; la CLI conserva el fallo
 temprano (`StoreUnavailableError`) salvo en `health`, que lo convierte en `unavailable`.
+
+Autenticación opcional del canal web (spec 013 FR-009): solo `build_app` lee
+`INCIDENTOPS_API_KEY`, la recorta y la pasa a `create_app`. El CLI y el servidor MCP no la
+leen (FR-012). El valor nunca se registra ni se imprime.
 """
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Any, Optional
 
@@ -42,6 +47,8 @@ from src.application.ports import (
     IncidentSemanticSearchPort,
 )
 from src.application.services import IncidentService
+
+API_KEY_ENV = "INCIDENTOPS_API_KEY"
 
 
 def build_repository(
@@ -117,12 +124,25 @@ def mcp_server() -> Any:
     return create_mcp_server(lambda: build_service(require_health=False))
 
 
+def build_app() -> Any:
+    """Construye la aplicación HTTP con la clave opcional de `INCIDENTOPS_API_KEY`.
+
+    Arranque degradado (FR-019): la API arranca aunque la base no responda. La importación
+    de FastAPI es diferida para que el CLI no la cargue.
+
+    Raises:
+        ValueError: si la clave tiene de 1 a 15 caracteres tras recortar; el mensaje nombra
+            la variable y el mínimo, nunca el valor, y uvicorn no arranca (FR-009).
+    """
+    from src.adapters.inbound.api.app import create_app
+
+    api_key = (os.environ.get(API_KEY_ENV) or "").strip() or None
+    return create_app(build_service(require_health=False), api_key=api_key)
+
+
 def __getattr__(name: str) -> Any:
     if name == "app":
-        from src.adapters.inbound.api.app import create_app
-
-        # Arranque degradado (FR-019): la API arranca aunque la base no responda.
-        application = create_app(build_service(require_health=False))
+        application = build_app()
         globals()["app"] = application  # Se construye una sola vez.
         return application
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -131,5 +151,5 @@ def __getattr__(name: str) -> Any:
 if __name__ == "__main__":
     import uvicorn
 
-    # Solo loopback por defecto: el servicio no tiene autenticación (spec 001 §6.4).
+    # Solo loopback por defecto: la autenticación es opcional (spec 001 §6.4, spec 013 FR-009).
     uvicorn.run(__getattr__("app"), host="127.0.0.1", port=8080)

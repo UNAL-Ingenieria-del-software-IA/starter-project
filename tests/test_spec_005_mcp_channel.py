@@ -31,7 +31,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from typer.testing import CliRunner
 
 from src.adapters.inbound.cli import create_cli
-from src.adapters.inbound.mcp_server import create_mcp_server
+from src.adapters.inbound.mcp_server import UNTRUSTED_CONTENT_WARNING, create_mcp_server
 from src.adapters.outbound.demo_incidents import classified_demo_incidents
 from src.application.ports import StoreUnavailableError
 from src.application.services import IncidentService
@@ -177,10 +177,13 @@ def test_bdd_e1_mismo_cuerpo_que_la_terminal(tool, arguments, cli_args):
     Then  el resultado estructurado de la herramienta es idéntico al cuerpo JSON de la
           terminal
     And   el texto de la respuesta es ese mismo JSON
+    And   el resumen lleva además `untrusted_content_warning`, exclusivo de este canal
     """
     result = _call(_server(), tool, arguments)
 
     expected = _cli_json(cli_args)
+    if tool == "get_active_incidents_summary":
+        expected["untrusted_content_warning"] = UNTRUSTED_CONTENT_WARNING
     assert not result.is_error
     assert result.structured_content == expected
     texts = [item.text for item in result.content if getattr(item, "type", "") == "text"]
@@ -263,7 +266,8 @@ def test_bdd_e4_triaje_no_depende_del_almacen():
         ("triage_incident", {"incident_id": "INC-1", "raw_text": "   "}, "invalid_payload", "reports[0].raw_text"),
         ("triage_incident", {"incident_id": "  ", "raw_text": "Error 500"}, "invalid_payload", "incident_id"),
         ("create_incident", {"title": "", "raw_text": "x"}, "invalid_payload", "title"),
-        ("create_incident", {"title": "t", "raw_text": "x" * 5_001}, "invalid_payload", "raw_text"),
+        # Spec 013 FR-014: el canal MCP limita `raw_text` a 4 000 caracteres.
+        ("create_incident", {"title": "t", "raw_text": "x" * 4_001}, "invalid_payload", "raw_text"),
         ("create_incident", {"title": "t", "raw_text": "x", "incident_id": "mal id"}, "invalid_payload", "incident_id"),
         ("create_incident", {"title": "t", "raw_text": "x", "created_at": "ayer"}, "invalid_timestamp", "created_at"),
         ("create_incident", {"title": "t", "raw_text": "x", "incident_id": "INC-2001"}, "incident_id_conflict", "incident_id"),

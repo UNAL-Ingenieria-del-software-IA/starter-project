@@ -151,12 +151,27 @@ def test_rnf006_langgraph_confinado():
     assert not violations, "\n".join(violations)
 
 
+def test_mlflow_confinado_a_observability():
+    """
+    Given todos los módulos de src/
+    When  se inspeccionan sus importaciones
+    Then  mlflow solo aparece en src/adapters/outbound/observability.py (desviación D-G13)
+    """
+    allowed = SRC / "adapters" / "outbound" / "observability.py"
+    importers = {
+        path for path in SRC.rglob("*.py") for _, module in _imports(path) if module.split(".")[0] == "mlflow"
+    }
+    assert importers == {allowed}
+
+
 def test_rnf012_confinamiento():
     """
     Given el agente de triaje LangGraph (spec 007 Parte II)
     When  se inspeccionan las importaciones de src/domain/, src/application/ y del agente
     Then  dominio y aplicación no importan langgraph, langchain_*, pydantic ni pgvector;
-          el agente vive en src/adapters/outbound/, solo depende de application y domain, y
+          el agente vive en src/adapters/outbound/, solo depende de application, domain,
+          del módulo de trazabilidad (D-G13) y del guardarraíl puro `agent_guardrails`
+          (spec 013 FR-003; su confinamiento lo comprueba spec 013 E18), y
           el puerto que implementa está en application (spec 007 RNF-012, FR-015)
     """
     confined = {"langgraph", "langchain_core", "langchain_google_genai", "pydantic", "pgvector"}
@@ -169,6 +184,8 @@ def test_rnf012_confinamiento():
     agent = SRC / "adapters" / "outbound" / "langgraph_triage_agent.py"
     assert agent.exists()
     for lineno, module in _imports(agent):
+        if module in ("src.adapters.outbound.observability", "src.adapters.outbound.agent_guardrails"):
+            continue
         if module.startswith("src.") and not module.startswith(("src.application", "src.domain")):
             violations.append(f"{agent.relative_to(SRC.parent)}:{lineno} importa {module}")
     ports = (SRC / "application" / "ports.py").read_text(encoding="utf-8")

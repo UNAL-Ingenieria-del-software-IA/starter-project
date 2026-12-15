@@ -13,6 +13,9 @@ Los mensajes de error nombran el esquema, nunca la URL completa, porque la de Po
 lleva credenciales (spec 004 RNF-003). Nunca se registran la URL ni la clave. LangGraph,
 LangChain y pgvector se importan solo en la rama que los usa (spec 007 RNF-005 y RNF-012):
 un proceso SQLite o sin clave no los carga.
+
+Con agentes compuestos y `MLFLOW_TRACING_ENABLED=true`, activa las trazas de MLflow
+(`observability.py`, desviación D-G13).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from src.adapters.outbound.clock import FixedClock, SystemClock
 from src.adapters.outbound.demo_incidents import seed_demo_incidents
 from src.adapters.outbound.heuristic_duplicate_detector import HeuristicDuplicateDetector
 from src.adapters.outbound.id_generator import RandomHexIdGenerator
+from src.adapters.outbound.observability import configure_mlflow_tracing
 from src.adapters.outbound.sqlite_repository import SQLiteIncidentRepository
 from src.application.ports import (
     DuplicateDetectorPort,
@@ -41,6 +45,10 @@ DEFAULT_DATABASE_URL = "sqlite:///:memory:"
 _SQLITE_PREFIX = "sqlite:///"
 _MEMORY = ":memory:"
 _POSTGRESQL_SCHEME = "postgresql"
+# 127.0.0.1 y no localhost: en Windows cada conexión nueva a localhost prueba antes ::1 y tarda 2 s,
+# que durante una evaluación (exportación síncrona) se descuentan del plazo del modelo.
+DEFAULT_TRACKING_URI = "http://127.0.0.1:5000"
+DEFAULT_TRACING_EXPERIMENT = "incidentops-agents"
 _SUPPORTED = "use sqlite:///:memory:, sqlite:///<ruta> o postgresql://…"
 
 
@@ -205,6 +213,13 @@ def create_incident_service(
     url = database_url_from_environment()
     repository = create_configured_repository(url, require_health=require_health)
     semantic_store = create_semantic_store(url)
+    if semantic_store is not None:
+        # Sin agentes no hay grafos que trazar, y un proceso SQLite no carga LangChain (RNF-005).
+        # La URI va explícita: sin ella, MLflow crearía un almacén local en el directorio actual.
+        configure_mlflow_tracing(
+            tracking_uri=(os.environ.get("MLFLOW_TRACKING_URI") or "").strip() or DEFAULT_TRACKING_URI,
+            experiment_name=(os.environ.get("MLFLOW_EXPERIMENT_NAME") or "").strip() or DEFAULT_TRACING_EXPERIMENT,
+        )
     return IncidentService(
         FixedClock(now) if now is not None else SystemClock(),
         repository,

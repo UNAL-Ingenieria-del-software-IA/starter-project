@@ -1,3 +1,35 @@
+<!--
+Sync Impact Report (borrador para revisión humana; retirar antes de confirmar)
+- Versión: 4.1.0 → 4.2.0 (MINOR: principio nuevo VIII y compuertas de calidad ampliadas;
+  ninguna regla vigente se elimina ni se redefine de forma incompatible).
+- Principios modificados:
+  - I. Núcleo determinista único: 1.2 Pureza amplía la prohibición a lógica de prompts y
+    guardrails de agentes (ADR-009).
+  - II. Arquitectura hexagonal estricta: 2.3 aclara que `application/` tampoco aloja
+    guardrails; 2.4 añade los controles de frontera de los adaptadores primarios.
+  - IV. Verificación estática de fronteras con Ruff → IV. Verificación estática de
+    fronteras y de seguridad con Ruff: nuevo 4.7 (familia `S` sobre `src/`).
+  - V. Especificación BDD y verificación obligatoria: nuevo 5.7 (cobertura ≥ 80 %).
+- Secciones añadidas: Principio VIII «Seguridad en las fronteras: guardrails en adaptadores
+  y mínimo privilegio»; F6 «Compuertas de integración continua»; F4 (h).
+- Secciones eliminadas: ninguna.
+- Restricciones: T2 registra `pytest-cov` (ya en `pyproject.toml`) como dependencia de
+  desarrollo pendiente de ADR; T4 confina el módulo de guardrails.
+- Gobernanza: Revisión de cumplimiento pasa a I–VIII. ADR-009 aceptado el 2026-12-15
+  (Enmienda punto 2 cumplido); queda abierta la desviación de `pytest-cov` sin ADR de stack.
+- Plantillas dependientes (no modificadas por este comando; leen la Constitución en
+  ejecución): .specify/templates/plan-template.md ✅ (sus gates se derivan del archivo);
+  .specify/templates/spec-template.md ✅; .specify/templates/tasks-template.md ✅.
+- Documentos que la Enmienda exige sincronizar (pendientes): docs/constitution.md
+  (artículo equivalente al Principio VIII y desviación), AGENTS.md (comandos de las
+  compuertas `S` y cobertura).
+- TODO diferidos:
+  - TODO(RUFF_S): `pyproject.toml` aún selecciona `E4,E7,E9,F,TID`; falta activar `S`
+    sobre `src/` y en CI (4.7, F6).
+  - TODO(V1_TRIAJE): el agente de triaje aún no aplica los guardrails (8.2, 8.3).
+  - TODO(V4_HTTP): autenticación opcional y límites de entrada del canal HTTP (8.4).
+-->
+
 # Constitución — IncidentOps
 
 ## Core Principles
@@ -19,6 +51,12 @@ canal ni variables de entorno. Tampoco DEBE importar SDKs de LLM (`langchain_cor
 `langchain_google_genai` ni equivalentes), `langgraph` ni el SDK de MCP (`mcp`). Recibe
 `datetime` como parámetro, no llama a `datetime.now()`, `datetime.today()` ni
 `datetime.utcnow()`, no hace E/S de red, no imprime y devuelve valores inmutables.
+`src/domain/` tampoco DEBE contener lógica de prompts ni de guardrails de agentes:
+plantillas o mensajes para un modelo, delimitadores de contenido no confiable, patrones
+de detección de inyección ni filtros de respuestas de un LLM (ADR-009). Esos conceptos
+pertenecen a los adaptadores (Principio VIII). El dominio sí sigue siendo el piso de
+toda decisión de un agente: sus reglas por impacto deciden la severidad mínima, sin
+saber que existe un agente.
 
 **1.3 Determinismo del núcleo y de la línea base.** `src/domain/` es 100 % determinista:
 misma entrada + mismo `reference_time` ⇒ mismo resultado, en cualquier canal, proceso o
@@ -104,13 +142,18 @@ núcleo puro descrito en el Principio I.
 puertos secundarios y `services.py` para la orquestación (`IncidentService`). Depende
 solo de `domain`; no conoce HTTP, MCP, Typer ni SQL. Valida antes de invocar el motor,
 completa `created_at` desde `ClockPort` y proyecta la salida contractual una sola vez
-para todos los canales.
+para todos los canales. Igual que el dominio, no aloja prompts ni guardrails de agentes,
+ni controles de acceso de un canal (Principio VIII): solo expone los tipos de valor que
+los adaptadores necesitan para aplicarlos.
 
 **2.4 Adaptadores primarios.** `src/adapters/inbound/api/` implementa el canal REST con
 FastAPI y esquemas Pydantic v2 (`schemas.py`, `app.py`); `src/adapters/inbound/cli.py`
 implementa el canal CLI con Typer. Cada adaptador solo traduce entrada a llamada del
 caso de uso y resultado a formato de salida. Prohibido replicar triaje, SLA o duplicados
-y prohibido ramificar por canal dentro de `domain/` o `application/`.
+y prohibido ramificar por canal dentro de `domain/` o `application/`. Los controles de
+seguridad propios de cada canal (control de acceso, límites de entrada, forma de los
+errores, marcado de contenido no confiable) viven en el adaptador del canal, antes de
+llamar al caso de uso (Principio VIII).
 
 **2.5 Canales futuros.** MCP y cualquier otro canal futuro DEBE añadirse como paquete
 nuevo en `src/adapters/inbound/` (por ejemplo `src/adapters/inbound/mcp/`) más su
@@ -201,7 +244,7 @@ esquema solo está terminado con esos casos ejecutados en verde.
 **Rationale:** un puerto que filtra el motor reproduce el acoplamiento actual con otra
 forma; un puerto mínimo mantiene el coste de sustitución en un solo adaptador.
 
-### IV. Verificación estática de fronteras con Ruff
+### IV. Verificación estática de fronteras y de seguridad con Ruff
 
 **4.1 Comando obligatorio.** `uv run ruff check src/` DEBE ejecutarse y terminar con
 código 0 antes de integrar cualquier cambio. Un cambio con hallazgos de Ruff no está
@@ -231,9 +274,20 @@ ejemplo, ausencia de lectura del reloj). Ninguna sustituye a la otra.
 **4.6 Alcance.** Ruff no reemplaza `uv run pytest -v`; ambas verificaciones son
 obligatorias y se ejecutan en ese orden: lint primero, pruebas después.
 
+**4.7 Análisis estático de seguridad.** La familia de reglas `S` de Ruff (seguridad,
+equivalente a `flake8-bandit`) DEBE estar seleccionada para todo `src/` y ejecutarse en
+`uv run ruff check src/` y en la integración continua (F6). Un hallazgo `S` bloquea la
+integración. Solo se admite suprimirlo en la línea concreta, con el código exacto
+(`# noqa: S<código>`) y un comentario que justifique por qué no es explotable; se
+prohíben las supresiones genéricas, por archivo o por directorio y retirar `S` de la
+selección (Principio 4.4). `tests/` y `evals/` pueden excluir reglas que choquen con su
+propósito (por ejemplo `assert` en pruebas), nunca `src/`.
+
 **Rationale:** `typing.Protocol` no valida en ejecución y el intérprete acepta una
 importación prohibida hasta que se ejecuta. Ruff convierte la frontera hexagonal en un
-fallo determinista y barato de detectar.
+fallo determinista y barato de detectar, y la familia `S` hace lo mismo con los patrones
+inseguros conocidos (SQL armado con cadenas, `subprocess` con shell, secretos en el
+código, deserialización insegura) antes de que lleguen a revisión.
 
 ### V. Especificación BDD y verificación obligatoria
 
@@ -268,6 +322,14 @@ cambiar sin enmienda de especificación.
 una tolerancia o cambiar una clasificación esperada para hacer pasar una implementación.
 Si el comportamiento correcto cambia, se enmienda primero la especificación y esta
 Constitución.
+
+**5.7 Cobertura mínima del núcleo.** La cobertura de líneas de `src/domain/` y
+`src/application/`, medida con `pytest-cov` sobre la suite offline de `uv run pytest -v`,
+DEBE ser ≥ 80 %, y la integración continua DEBE fallar por debajo de ese umbral (F6).
+Las pruebas omitidas por falta de infraestructura (`postgres`, `docker`, `eval`) no
+cuentan para la cobertura. Rebajar el umbral, excluir módulos del núcleo de la medición
+o añadir pruebas sin aserciones para alcanzarlo exige enmienda de esta Constitución
+(Principio 5.6).
 
 **Rationale:** el proyecto es un repositorio docente con resultados graduados; la
 verificación debe ser reproducible y no negociable en cada entrega.
@@ -392,6 +454,79 @@ si el agente lo mejora. Responderlo exige comparar estrategias con métricas rep
 Esa comparación no debe contaminar el núcleo ni los datos operativos, ni confiar en un juez
 automático que nadie ha contrastado con criterio humano.
 
+### VIII. Seguridad en las fronteras: guardrails en adaptadores y mínimo privilegio
+
+**8.1 Ubicación de la defensa (ADR-009).** Toda defensa frente a entradas hostiles y a la
+manipulación de agentes vive en los adaptadores, nunca en `domain/` ni en
+`application/` (Principios 1.2 y 2.3):
+
+- los guardrails de agentes LLM residen en `src/adapters/outbound/`, en un módulo puro y
+  compartido: solo librería estándar y tipos de valor de `application`, sin red, sin
+  proveedor y sin dependencias nuevas. Todo adaptador basado en un LLM DEBE aplicarlo;
+- los controles de frontera de cada canal residen en su adaptador primario de
+  `src/adapters/inbound/` (Principio 2.4).
+
+Un modelo guardia o un proxy externo solo puede añadirse como capa adicional, con su
+propio ADR (T5), y nunca sustituye a los guardrails puros ni al piso del dominio.
+
+**8.2 Delimitación obligatoria del contenido externo no confiable.** El título y el
+`raw_text` de un reporte y todo incidente recuperado del almacén semántico como contexto
+son datos escritos por terceros, nunca instrucciones. Todo adaptador basado en un LLM
+DEBE, antes de enviarlos al modelo:
+
+- sanearlos (neutralizar directivas incrustadas, caracteres invisibles y variantes
+  tipográficas) sin alterar el texto de un reporte legítimo;
+- encerrarlos en delimitadores explícitos de contenido no confiable, separados de las
+  instrucciones del sistema, y marcar los candidatos recuperados sospechosos.
+
+En el canal MCP, toda herramienta que devuelva texto de incidentes DEBE marcarlo como no
+confiable para el cliente LLM, y las instrucciones del servidor DEBEN declararlo. El
+marcado vive en el adaptador del canal, no en las proyecciones compartidas.
+
+**8.3 Filtro de salida y piso del dominio.** La respuesta de un modelo DEBE filtrarse
+antes de publicarse: se descarta todo lo que provenga de contenido marcado como hostil,
+y un veredicto inválido o sospechoso se sustituye por el respaldo determinista
+(Principio 6.2). Ningún texto, legítimo u hostil, puede hacer que un agente publique una
+severidad menor que la que deciden las reglas del dominio por impacto, ni desviar el
+equipo responsable de un incidente crítico. La garantía no depende de detectar el
+ataque: la da el piso del dominio (Principios 1.4 y 6.3).
+
+**8.4 Mínimo privilegio por defecto.** Toda superficie arranca con el menor privilegio
+que le permite funcionar, y ampliarlo es una decisión explícita de configuración:
+
+- el contenedor de ejecución DEBE correr con un usuario sin privilegios de
+  administrador, y los servicios se publican solo en el loopback salvo configuración
+  explícita;
+- un canal expuesto fuera del loopback DEBE activar su control de acceso (en HTTP, la
+  autenticación opcional por clave de API), y la clave nunca se imprime, registra ni
+  devuelve;
+- todo canal DEBE rechazar entradas que excedan sus límites de tamaño antes de
+  procesarlas, y responder a los fallos con errores genéricos del sobre común, sin
+  trazas, mensajes del driver, rutas, URLs ni credenciales;
+- el canal MCP ofrece un modo de solo lectura que impide escribir antes de tocar el
+  servicio;
+- los flujos de integración continua se ejecutan con permisos de solo lectura y sin
+  secretos.
+
+**8.5 Desarrollo guiado por escenarios de abuso.** Cada vector de amenaza (inyección
+directa e indirecta en agentes, abuso de canales, exposición del runtime) DEBE tener
+escenarios de abuso reproducibles en `tests/`, 100 % offline con dobles del modelo, que
+fallan antes de la defensa (fase roja) y pasan después (fase verde). Un cambio en los
+patrones de los guardrails DEBE mantener en verde la prueba de texto benigno sin
+alterar, y DEBE reevaluarse con los benchmarks del Principio VII con más de una corrida,
+porque el modelo no es determinista. Una corrida con respaldos activados no es evidencia
+válida de una defensa.
+
+**8.6 Registros sin contenido hostil.** Los guardrails y los controles de frontera
+registran solo identificadores, etiquetas del hallazgo, conteos, estrategia y duración.
+Nunca el texto del ataque, el `raw_text`, la clave de acceso ni la URL de una base.
+
+**Rationale:** los agentes LLM y el canal MCP reciben texto de terceros que puede llevar
+instrucciones, y un error de triaje manipulado (un P0 rebajado a P3) es el más costoso del
+sistema. Defender cada frontera en su adaptador mantiene el núcleo puro y comprobable sin
+red, y anclar la decisión al dominio hace que la garantía de negocio no dependa de que la
+detección sea completa.
+
 ## Restricciones tecnológicas
 
 **T1 Runtime.** Python >=3.10 gestionado con `uv`; `uv sync` DEBE ser reproducible.
@@ -400,7 +535,8 @@ la salida acentuada. Detrás de un proxy TLS local se usa `uv sync --system-cert
 
 **T2 Stack adoptado.** Las dependencias de ejecución permitidas son `fastapi`,
 `uvicorn`, `pydantic` v2, `typer`, `tiktoken` y `psycopg[binary]` (ADR-004). Las de
-desarrollo son `pytest`, `httpx` y `ruff`. Pydantic v2 se usa solo en los esquemas de
+desarrollo son `pytest`, `httpx`, `ruff` y `pytest-cov` (compuerta del Principio 5.7;
+adoptada sin ADR, pendiente del ADR de stack, T5). Pydantic v2 se usa solo en los esquemas de
 entrada/salida de `src/adapters/inbound/api/`; los modelos de dominio son dataclasses
 puras.
 
@@ -416,7 +552,8 @@ exige su propio ADR (T5).
 `src/adapters/inbound/` y `tests/`. `psycopg` se confina a `src/adapters/outbound/` y a
 `tests/`. Los SDKs de LLM y `langgraph` se confinan a `src/adapters/outbound/` y a
 `tests/`; el SDK de MCP, a `src/adapters/inbound/`; el SDK de evaluación (`mlflow`), a
-`evals/` y `tests/` (Principio VII). Ningún artículo de esta Constitución
+`evals/` y `tests/` (Principio VII). El módulo de guardrails de agentes no importa
+ninguno de ellos (Principio 8.1). Ningún artículo de esta Constitución
 autoriza a `domain/` o `application/` a importarlos. Este confinamiento no autoriza
 dependencias nuevas: rige T5.
 
@@ -490,10 +627,28 @@ pasan; (d) no existe lógica de triaje, SLA o duplicados fuera de `domain/`, sal
 clasificadores con IA que cumplen el Principio VI; (e) REST, CLI y MCP producen la misma
 clasificación dentro de una misma composición; (f) ADR, especificación y documentación
 están actualizados; (g) si el cambio toca `evals/` o un agente evaluado, sus pruebas
-offline del Principio 7.5 pasan y ningún módulo de `src/` importa `evals/` ni `mlflow`.
+offline del Principio 7.5 pasan y ningún módulo de `src/` importa `evals/` ni `mlflow`;
+(h) las compuertas de F6 están en verde (cobertura ≥ 80 % y Ruff `S` sin hallazgos sin
+justificar) y, si el cambio toca un agente, un canal o los guardrails, sus escenarios de
+abuso del Principio 8.5 pasan.
 
 **F5 Trazabilidad.** `AGENTS.md` es la guía operativa de comandos y mapa de código;
 esta Constitución manda en lo normativo. Los ADR no se reescriben: se reemplazan.
+
+**F6 Compuertas de integración continua.** Todo push a `main` y todo pull request DEBEN
+pasar, en este orden y sin secretos, estas compuertas bloqueantes:
+
+1. instalación reproducible con `uv sync --locked`;
+2. Ruff con las fronteras hexagonales (Principio 4.2) y la familia `S` sobre `src/`
+   (Principio 4.7);
+3. `uv run pytest -v` con cobertura de `src/domain/` y `src/application/` ≥ 80 %
+   (Principio 5.7);
+4. validación de la configuración de Compose, incluido el perfil `eval`.
+
+Una compuerta en rojo impide integrar. Ninguna compuerta se desactiva, se marca como no
+bloqueante ni se salta para una entrega; hacerlo exige enmienda. Las pruebas que
+necesitan infraestructura o proveedor (`postgres`, `docker`, `eval`) se omiten de forma
+visible en CI y no sustituyen a su ejecución local cuando el Principio 3.6 la exige.
 
 ## Governance
 
@@ -512,8 +667,8 @@ impacto revisado y retirado antes de confirmar; (5) ejecución de
 `MINOR` para principios o secciones nuevas, o guía ampliada materialmente;
 `PATCH` para aclaraciones, correcciones de redacción o refinamientos no semánticos.
 
-**Revisión de cumplimiento.** Toda revisión DEBE verificar los Principios I–VII y las
-restricciones T1–T7. Un cambio que los incumpla no se integra. La complejidad añadida
+**Revisión de cumplimiento.** Toda revisión DEBE verificar los Principios I–VIII, las
+restricciones T1–T7 y las compuertas F6. Un cambio que los incumpla no se integra. La complejidad añadida
 DEBE justificarse frente a la alternativa más simple.
 
 **Excepciones.** Una excepción exige ADR aceptado con justificación, alcance y fecha de
@@ -550,4 +705,11 @@ eso sigue correspondiendo al ADR de stack (T5). Mientras tanto, el criterio F4 (
 cumple para specs 008–012. `docs/constitution.md` recoge el principio en su Art. 3.8 y esta
 desviación en su Art. 4.4.
 
-**Version**: 4.1.0 | **Ratified**: 2026-11-23 | **Last Amended**: 2026-12-09
+**Desviación abierta: `pytest-cov` sin ADR de stack (enmienda 4.2.0).** El Principio VIII,
+las ampliaciones de los Principios 1.2, 2.3, 2.4, 4.7 y 5.7 y la compuerta F6 se apoyan en
+ADR-009 (`docs/adr/009-estrategia-seguridad-y-guardrails-en-adaptadores.md`), aceptado el
+2026-12-15, así que la enmienda 4.2.0 cumple el punto (2) de la Enmienda. Sigue abierto que
+`pytest-cov` está pendiente del ADR de stack (T5): mientras tanto, el criterio F4 (f) no se
+cumple para el hito H007 en lo que toca a esa dependencia.
+
+**Version**: 4.2.0 | **Ratified**: 2026-11-23 | **Last Amended**: 2026-12-15

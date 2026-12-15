@@ -126,7 +126,8 @@ def _run_benchmark() -> int:
         p95 = _p95(samples)
         within_limit = p95 < SC001_LIMIT_MS
         all_within_limit = all_within_limit and within_limit
-        assert summary is not None
+        if summary is None:
+            raise RuntimeError("El escenario no produjo ningún resumen.")
         print(
             f"- {label:<28} activos={summary.total_active:>6} incumplidos={summary.breached_count:>6} "
             f"promedio={sum(samples) / len(samples):8.2f} ms  p95={p95:8.2f} ms  "

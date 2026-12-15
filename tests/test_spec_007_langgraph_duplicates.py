@@ -462,7 +462,7 @@ def test_bdd_e13_herramienta_con_snippet():
     """
     Given dos incidentes indexados parecidos a la consulta, uno activo y uno resuelto
     When  se invoca search_similar_incidents con only_open=True
-    Then  el resultado trae solo el activo, con los seis campos y snippet de <= 160 caracteres
+    Then  el resultado trae solo el activo, con los siete campos y snippet de <= 160 caracteres
     """
     server, store = _search_server()
     store.index_incident("INC-S1", COBRO_TITULO, LONG_TEXT, "payment-gateway", "OPEN")
@@ -475,7 +475,8 @@ def test_bdd_e13_herramienta_con_snippet():
     body = result.structured_content
     assert body["query_limit"] == 5 and body["only_open"] is True and body["total"] == 1
     match = body["matches"][0]
-    assert set(match) == {"incident_id", "title", "component", "status", "similarity_score", "snippet"}
+    assert set(match) == {"incident_id", "title", "component", "status", "similarity_score", "snippet",
+                          "untrusted_content_warning"}
     assert match["incident_id"] == "INC-S1" and match["status"] == "OPEN"
     assert match["similarity_score"] >= 0.50
     assert match["snippet"] == LONG_TEXT[:160] and len(match["snippet"]) == 160
@@ -538,7 +539,8 @@ def test_bdd_e16_herramienta_descrita():
     for term in ("coseno", "0.50", "query", "limit", "only_open", "invalid_payload",
                  "semantic_search_disabled", "semantic_search_unavailable"):
         assert term in description, term
-    for field in ("incident_id", "title", "component", "status", "similarity_score", "snippet"):
+    for field in ("incident_id", "title", "component", "status", "similarity_score", "snippet",
+                  "untrusted_content_warning"):
         assert field in description, field
     assert tool.annotations.read_only_hint is True and tool.annotations.idempotent_hint is True
     assert "result" not in (tool.output_schema or {}).get("required", [])

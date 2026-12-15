@@ -21,6 +21,10 @@ código 3 queda retirado. `health` sale con 0 si el almacén responde y con 4 si
 ese caso el cuerpo `unavailable` es un resultado (stdout) y el diagnóstico va a stderr.
 Los demás subcomandos conservan el fallo temprano si el almacén no responde (FR-019).
 
+Topes de entrada (spec 013 FR-021): `--raw-text` ≤ 4 000, `--title` ≤ 200 e
+`--incident-id`/`INCIDENT_ID` ≤ 64 caracteres. Un exceso sale con 1 antes de llamar al
+servicio, con el mismo mensaje que HTTP y MCP.
+
 `triage`, primer corte: un reporte por invocación. `--file`, `--raw-text` repetible,
 `audit`, `--format output` y `--explain` quedan pendientes.
 """
@@ -34,6 +38,7 @@ from typing import Annotated, Callable, Optional
 
 import typer
 
+from src.adapters.inbound.input_limits import check_text_limits
 from src.application.ports import IncidentIdConflictError, StoreUnavailableError
 from src.application.services import (
     ActiveIncidentsSummary,
@@ -65,6 +70,13 @@ class OutputFormat(str, Enum):
 def _fail(message: str, code: int) -> typer.Exit:
     typer.echo(message, err=True)
     return typer.Exit(code=code)
+
+
+def _enforce_limits(**fields: Optional[str]) -> None:
+    """Aplica los topes del canal antes del servicio (spec 013 FR-021): exit 1 si se exceden."""
+    error = check_text_limits(fields)
+    if error is not None:
+        raise _fail(f"error [{error.code}] {error.field}: {error.message}", EXIT_INVALID_INPUT)
 
 
 def _parse_iso(value: Optional[str], option: str) -> Optional[datetime]:
@@ -191,6 +203,7 @@ def create_cli(service_factory: ServiceFactory) -> typer.Typer:
         """Clasifica un reporte con el mismo caso de uso que el canal HTTP."""
         if incident_id is not None and not incident_id.strip():
             raise _fail("error [invalid_payload] --incident-id: la etiqueta no puede estar vacía.", EXIT_INVALID_INPUT)
+        _enforce_limits(raw_text=raw_text, incident_id=incident_id)
 
         report = ReportInput(raw_text=raw_text, created_at=_parse_iso(created_at, "--created-at"))
         service = _build_service(service_factory, _parse_iso(now, "--now"))
@@ -238,7 +251,7 @@ def create_cli(service_factory: ServiceFactory) -> typer.Typer:
     @app.command("create")
     def create(
         title: Annotated[str, typer.Option("--title", help="Título del incidente (1–200 caracteres).")],
-        raw_text: Annotated[str, typer.Option("--raw-text", help="Texto crudo del reporte (1–5 000 caracteres).")],
+        raw_text: Annotated[str, typer.Option("--raw-text", help="Texto crudo del reporte (1–4 000 caracteres).")],
         incident_id: Annotated[
             Optional[str],
             typer.Option("--incident-id", help="Identificador INC-…; si se omite, se genera INC-<HEX8>."),
@@ -258,6 +271,7 @@ def create_cli(service_factory: ServiceFactory) -> typer.Typer:
         ] = OutputFormat.table,
     ) -> None:
         """Crea un incidente con el mismo caso de uso que el canal HTTP y avisa si duplica uno abierto."""
+        _enforce_limits(title=title, raw_text=raw_text, incident_id=incident_id)
         service = _build_service(service_factory, None)
         try:
             creation = service.create_incident(
@@ -295,6 +309,7 @@ def create_cli(service_factory: ServiceFactory) -> typer.Typer:
         ] = OutputFormat.table,
     ) -> None:
         """Audita el SLA de un incidente con el mismo caso de uso que el canal HTTP."""
+        _enforce_limits(incident_id=incident_id)
         service = _build_service(service_factory, None)
         try:
             audit = service.evaluate_incident_sla(incident_id, parse_reference_time(reference_time))

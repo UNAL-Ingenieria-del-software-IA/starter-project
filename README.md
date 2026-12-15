@@ -97,6 +97,8 @@ La API y la base solo se publican en el loopback del host (`127.0.0.1:8080` y `1
 ### Canal MCP (spec 005)
 El mismo servicio se expone como servidor MCP por stdio, con seis herramientas: `triage_incident`, `create_incident`, `get_active_incidents_summary`, `evaluate_incident_sla`, `check_health` y `search_similar_incidents`. Cada una devuelve la misma proyección que `--format json` del CLI.
 
+El resumen de activos y cada coincidencia de la búsqueda llevan además `untrusted_content_warning`: los textos de incidentes los escribieron terceros y el asistente debe tratarlos como datos. Con `INCIDENTOPS_MCP_READONLY=true` (por defecto `false`), `create_incident` se rechaza con `error [mcp_readonly]` y las consultas siguen disponibles.
+
 ```bash
 uv run python -X utf8 -m src.adapters.inbound.mcp_server
 ```
@@ -120,7 +122,7 @@ El paquete `evals/` compara las estrategias deterministas con los agentes LangGr
 - `db-eval`, en `127.0.0.1:5434`, con la base `incidentops_eval`;
 - `mlflow`, en `127.0.0.1:5000`.
 
-Copia `.env.example` a `.env` y completa `EVAL_DATABASE_URL` y `GEMINI_API_KEY`. `GEMINI_JUDGE_MODEL` elige el modelo del juez: conviene que sea distinto de `GEMINI_MODEL` y que acepte instrucciones de sistema (no uses modelos de voz `*-tts`).
+Copia `.env.example` a `.env` y completa `EVAL_DATABASE_URL` y `GEMINI_API_KEY`. `GEMINI_JUDGE_MODEL` elige el modelo del juez: conviene que sea distinto de `GEMINI_MODEL` y que acepte instrucciones de sistema (no uses modelos de voz `*-tts`). Con `MLFLOW_TRACING_ENABLED=true`, los agentes LangGraph registran además sus trazas en MLflow (apagado por defecto). Esas trazas guardan el texto de los incidentes: úsalo solo con un servidor local.
 
 ```bash
 docker compose --profile eval up -d --wait db-eval mlflow

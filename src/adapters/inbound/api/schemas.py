@@ -13,24 +13,33 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
+from src.adapters.inbound.input_limits import (
+    MAX_INCIDENT_ID_CHARS,
+    MAX_RAW_TEXT_CHARS,
+    MAX_TITLE_CHARS,
+    MAX_TRIAGE_REPORTS,
+)
 from src.domain.models import DuplicateType, IncidentStatus, SeverityLevel, TeamName, TriageAction, TriageStrategy
 
 
 class ReportIn(BaseModel):
-    """Reporte entrante. `incident_id` y cualquier campo desconocido se rechazan con 400."""
+    """Reporte entrante. `incident_id` y cualquier campo desconocido se rechazan con 400.
+
+    `raw_text` de más de 4 000 caracteres → 422 (spec 013 FR-014).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    raw_text: StrictStr
+    raw_text: StrictStr = Field(max_length=MAX_RAW_TEXT_CHARS)
     created_at: Optional[datetime] = None
 
 
 class TriageRequest(BaseModel):
-    """Cuerpo de `POST /v1/triage`: un lote de 1..N reportes."""
+    """Cuerpo de `POST /v1/triage`: un lote de 1..20 reportes (spec 013 FR-014)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    reports: List[ReportIn]
+    reports: List[ReportIn] = Field(max_length=MAX_TRIAGE_REPORTS)
 
 
 class TriageResultOut(BaseModel):
@@ -101,14 +110,15 @@ class CreateIncidentRequest(BaseModel):
 
     Todo llega como texto: longitudes, forma del identificador, estado e instantes los
     valida el servicio, igual que en el CLI (paridad de aceptación y rechazo). Un campo
-    desconocido o reservado (lo asigna el triaje) se rechaza con 400.
+    desconocido o reservado (lo asigna el triaje) se rechaza con 400. Los topes de longitud
+    del canal (spec 013 FR-014) se declaran aquí y responden 422 antes del servicio.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    title: StrictStr
-    raw_text: StrictStr
-    incident_id: Optional[StrictStr] = None
+    title: StrictStr = Field(max_length=MAX_TITLE_CHARS)
+    raw_text: StrictStr = Field(max_length=MAX_RAW_TEXT_CHARS)
+    incident_id: Optional[StrictStr] = Field(default=None, max_length=MAX_INCIDENT_ID_CHARS)
     created_at: Optional[StrictStr] = None
     status: Optional[StrictStr] = None
     resolved_at: Optional[StrictStr] = None
