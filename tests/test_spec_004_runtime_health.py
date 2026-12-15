@@ -785,6 +785,11 @@ class ComposeProject:
         self.db_port = _free_port()
         self.env = {**os.environ, "API_HOST_PORT": str(self.port), "DB_HOST_PORT": str(self.db_port)}
         self.env.pop("DATABASE_URL", None)
+        # Clave vacía en el entorno del shell: Compose la prefiere al `.env` del proyecto, así
+        # la API del contenedor compone la línea base y estas pruebas nunca llaman a Gemini
+        # (Principio 7.5). Con clave, `POST /api/v1/incidents` espera embeddings y dos LLM
+        # y supera el timeout HTTP de 5 s.
+        self.env["GEMINI_API_KEY"] = ""
 
     def compose(self, *args: str, check: bool = True, timeout: int = 600) -> subprocess.CompletedProcess:
         result = subprocess.run(
