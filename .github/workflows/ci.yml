@@ -1,0 +1,60 @@
+# Integración continua de IncidentOps.
+# Verificación = fronteras hexagonales (Ruff TID251/TID252) + aceptación BDD con
+# cobertura mínima del núcleo (dominio + aplicación) + validación del perfil `eval`.
+# Sin secretos: las pruebas `eval` se saltan sin EVAL_DATABASE_URL/GEMINI_API_KEY y las
+# `postgres` sin INCIDENTOPS_TEST_POSTGRES_URL (Principio VII: `tests/` es 100 % offline).
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "entregable-*"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificacion:
+    name: Lint, pruebas y compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      MLFLOW_DISABLE_TELEMETRY: "true"
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Instalar Python 3.10
+        run: uv python install 3.10
+
+      - name: Instalación reproducible (uv sync)
+        run: uv sync --locked
+
+      - name: Ruff (estilo + fronteras hexagonales TID251)
+        run: uv run ruff check src/ evals/ tests/
+
+      - name: Pytest con cobertura de dominio y aplicación (≥ 80 %)
+        run: >-
+          uv run pytest -v
+          --cov=src/domain
+          --cov=src/application
+          --cov-report=term-missing
+          --cov-fail-under=80
+
+      - name: Validar docker compose (perfil eval)
+        run: docker compose --profile eval config -q
