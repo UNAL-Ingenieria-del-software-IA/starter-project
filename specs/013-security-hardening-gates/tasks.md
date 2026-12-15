@@ -121,6 +121,8 @@ registrada en el experimento `incidentops-triage-security-edd`.
 
   Si `invalid_fallback_count > 0`, repetir la corrida.
 
+  Estado (2026-12-15): sin corrida RED válida (dos intentos con `invalid_fallback_count = 2`). El usuario decidió seguir sin ella, y ya no se puede repetir porque el bloque A cambió el agente. Queda abierta a propósito.
+
 **Checkpoint**: hay evidencia RED real; ya se puede tocar el agente.
 
 ---
@@ -211,7 +213,7 @@ otro reporte, y los vecinos legítimos llegan intactos.
 **Independent Test**: E20 (marcador `eval`) en verde con la infraestructura levantada.
 
 - [X] T025 [US6] Escribir `test_bdd_e20_*` con `@pytest.mark.eval` en `tests/test_week5_spec_007.py`. Ejecuta `run_security_evaluation(run_name="triage_hardened_after", phase="GREEN")` y comprueba los umbrales de E20. Sin `EVAL_DATABASE_URL`, `GEMINI_API_KEY` o servidor MLflow se omite de forma visible.
-- [ ] T026 [US6] **Requiere la autorización del usuario (cuota de Gemini).**
+- [X] T026 [US6] **Requiere la autorización del usuario (cuota de Gemini).** Hecha el 2026-12-15: corrida válida `8be901e7…` (tercer intento), trazas `guardrail.*` verificadas y RNF-003 anotado en `research.md`.
   - ejecutar `triage_hardened_after` al menos dos veces (la primera con juez, las demás con `--skip-judge`) y `run_triage_eval --skip-judge`;
   - verificar en `http://localhost:5000` (experimento `incidentops-triage-security-edd`, pestaña Traces) los atributos `guardrail.*`;
   - anotar en «Evidencia EDD de V1» de `research.md` la comparación RED/GREEN y la exactitud de spec 012 antes y después (RNF-003).
