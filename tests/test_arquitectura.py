@@ -169,8 +169,9 @@ def test_rnf012_confinamiento():
     Given el agente de triaje LangGraph (spec 007 Parte II)
     When  se inspeccionan las importaciones de src/domain/, src/application/ y del agente
     Then  dominio y aplicación no importan langgraph, langchain_*, pydantic ni pgvector;
-          el agente vive en src/adapters/outbound/, solo depende de application, domain y
-          del módulo de trazabilidad (D-G13), y
+          el agente vive en src/adapters/outbound/, solo depende de application, domain,
+          del módulo de trazabilidad (D-G13) y del guardarraíl puro `agent_guardrails`
+          (spec 013 FR-003; su confinamiento lo comprueba spec 013 E18), y
           el puerto que implementa está en application (spec 007 RNF-012, FR-015)
     """
     confined = {"langgraph", "langchain_core", "langchain_google_genai", "pydantic", "pgvector"}
@@ -183,7 +184,7 @@ def test_rnf012_confinamiento():
     agent = SRC / "adapters" / "outbound" / "langgraph_triage_agent.py"
     assert agent.exists()
     for lineno, module in _imports(agent):
-        if module == "src.adapters.outbound.observability":
+        if module in ("src.adapters.outbound.observability", "src.adapters.outbound.agent_guardrails"):
             continue
         if module.startswith("src.") and not module.startswith(("src.application", "src.domain")):
             violations.append(f"{agent.relative_to(SRC.parent)}:{lineno} importa {module}")

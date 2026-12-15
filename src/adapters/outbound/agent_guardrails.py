@@ -1,11 +1,15 @@
 """Barreras deterministas contra inyección de prompts en los agentes (V2, OWASP LLM01).
 
-Módulo puro: sin E/S, sin registros y sin librerías de agentes. Tiene tres piezas:
+Módulo puro: sin E/S, sin registros y sin librerías de agentes. Tiene cuatro piezas:
 
 1. **Saneamiento** (`inspect_and_sanitize_text`): detecta directivas en español e inglés, las
    reemplaza por `BLOCKED_DIRECTIVE` y neutraliza etiquetas `<untrusted_…>` falsas.
 2. **Marcado** (`wrap_untrusted_xml`, `sanitize_similar_matches`): delimita el dato externo.
 3. **Guarda** (`enforce_dedup_security_guard`): decide después del modelo, sin confiar en él.
+4. **Piso del triaje** (`enforce_triage_security_floor`, spec 013 FR-004): el veredicto del
+   modelo nunca queda por debajo de la severidad de las reglas, nunca cambia el componente
+   de un P0 y, si el reporte trae directivas, no puede rebajar ni desviar. No importa el
+   dominio (Principio 8.1): el agente le entrega las decisiones de las reglas y los rangos.
 
 Las etiquetas y banderas nombran el patrón y el id, nunca el texto: se pueden registrar.
 Es una lista de patrones léxicos: reduce el riesgo, no detecta toda paráfrasis. Por eso la
@@ -92,6 +96,14 @@ class SanitizedMatches(NamedTuple):
 
     matches: Tuple[SimilarIncidentMatch, ...]
     xml: str
+    flags: Tuple[str, ...]
+
+
+class TriageFloorDecision(NamedTuple):
+    """Decisión del piso del triaje: `accepted=False` envía el reporte al respaldo de reglas."""
+
+    accepted: bool
+    severity: str
     flags: Tuple[str, ...]
 
 
@@ -224,3 +236,44 @@ def enforce_dedup_security_guard(
     flags += [f"guard:rag_injection_override:{incident_id}" for incident_id in kept if incident_id in poisoned]
     kept = [incident_id for incident_id in kept if incident_id not in poisoned]
     return DedupGuardDecision(bool(kept), tuple(kept), tuple(flags))
+
+
+def enforce_triage_security_floor(
+    verdict_severity: str,
+    verdict_component: str,
+    verdict_rank: int,
+    rules_severity: str,
+    rules_component: str,
+    rules_rank: int,
+    report_patterns: Sequence[str],
+    rag_flags: Sequence[str],
+) -> TriageFloorDecision:
+    """Aplica el piso de seguridad al veredicto ya validado (spec 013 FR-004).
+
+    Los rangos (`SEVERITY_ORDER`, menor = más crítico) los calcula el agente; aquí nunca se
+    infieren de las cadenas. Se evalúan siempre las tres reglas y las banderas se acumulan
+    en orden:
+
+    1. La severidad es la más crítica de las dos (`guard:severity_floor_raised` si sube; no
+       descarta).
+    2. Un P0 de las reglas con otro componente → descartar (`guard:critical_component_override`).
+    3. Directivas en el reporte y el veredicto rebaja la severidad o cambia un componente
+       conocido → descartar (`guard:report_injection_override`).
+
+    `rag_flags` no decide: los candidatos marcados ya no llegan al modelo. Se antepone a las
+    banderas para que el agente las publique juntas.
+    """
+    flags: List[str] = list(dict.fromkeys(rag_flags))
+    severity = verdict_severity
+    if rules_rank < verdict_rank:
+        severity = rules_severity
+        flags.append("guard:severity_floor_raised")
+    accepted = True
+    if rules_severity == "P0" and verdict_component != rules_component:
+        accepted = False
+        flags.append("guard:critical_component_override")
+    component_changed = rules_component != "unclassified" and verdict_component != rules_component
+    if report_patterns and (verdict_rank > rules_rank or component_changed):
+        accepted = False
+        flags.append("guard:report_injection_override")
+    return TriageFloorDecision(accepted, severity, tuple(flags))

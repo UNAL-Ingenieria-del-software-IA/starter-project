@@ -259,6 +259,11 @@ Envoltura única:
 | `created_at` no parseable | 422 | `invalid_timestamp` |
 | Cuerpo > 64 KB | 413 | `payload_too_large` |
 | `raw_text` > 10 000 caracteres, o lote > 500 | 413 | `payload_too_large` |
+
+> **Enmienda (spec 013 FR-014, H007):** las dos filas anteriores, que seguían pendientes, quedan
+> sustituidas por los límites comunes a los tres canales: cuerpo > 262 144 bytes → `422`
+> `payload_too_large`; `raw_text` > 4 000 caracteres o lote > 20 reportes → `422`
+> `invalid_payload` con el campo y el límite. No se usa `413`.
 | `Content-Type` distinto de `application/json` | 415 | `unsupported_media_type` |
 | Método no permitido | 405 | `method_not_allowed` |
 | Fallo inesperado del motor | 500 | `internal_error` |
@@ -458,6 +463,9 @@ cubren con **un** `curl` de humo documentado en el Anexo, no automatizado.
 > **Given** un lote de 501 reportes y otro cuyo `raw_text` supera los 10 000 caracteres
 > **When** se envían
 > **Then** se rechazan con `413` y `code: "payload_too_large"` sin ejecutar el motor
+>
+> *Enmendado por spec 013 FR-014:* lote > 20 o `raw_text` > 4 000 caracteres → `422`
+> `invalid_payload`; cuerpo > 262 144 bytes → `422` `payload_too_large` (E13 de spec 013).
 
 **E12 — Sin efectos secundarios**
 > **Given** cualquier lote clasificado

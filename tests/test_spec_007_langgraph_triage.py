@@ -868,7 +868,11 @@ def test_fr021_prompt_escala_p0_p1():
     for term in ("inicio de sesión", "certificados", "base de datos"):
         assert term in prompt.split("- P1:")[1].split("- P2:")[0], term
     assert PAGO_CAIDO not in prompt and PAGO_CAIDO in human[1]
-    assert human[1].startswith("<reporte>") and "<contexto>" in human[1]
+    # Spec 013 FR-002 (contrato «Prompt del agente»): `<reporte>`/`<contexto>` se sustituyen
+    # por bloques `<untrusted_…>` tras la línea `created_at`.
+    assert human[1].startswith("created_at: ") and "<reporte>" not in human[1]
+    assert human[1].count("<untrusted_incident_report>") == 1
+    assert human[1].endswith("<untrusted_similar_incident_none/>")
 
 
 def test_fr027_ruta_alias():

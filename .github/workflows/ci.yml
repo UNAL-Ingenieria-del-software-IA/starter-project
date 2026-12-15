@@ -1,6 +1,8 @@
 # Integración continua de IncidentOps.
 # Verificación = fronteras hexagonales (Ruff TID251/TID252) + aceptación BDD con
 # cobertura mínima del núcleo (dominio + aplicación) + validación del perfil `eval`.
+# Compuerta SAST (spec 013 FR-018): `ruff check --select S src/` falla el job ante cualquier
+# hallazgo de seguridad no justificado.
 # Sin secretos: las pruebas `eval` se saltan sin EVAL_DATABASE_URL/GEMINI_API_KEY y las
 # `postgres` sin INCIDENTOPS_TEST_POSTGRES_URL (Principio VII: `tests/` es 100 % offline).
 name: CI
@@ -47,6 +49,9 @@ jobs:
 
       - name: Ruff (estilo + fronteras hexagonales TID251)
         run: uv run ruff check src/ evals/ tests/
+
+      - name: Ruff seguridad (S) sobre src/
+        run: uv run ruff check --select S src/
 
       - name: Pytest con cobertura de dominio y aplicación (≥ 80 %)
         run: >-

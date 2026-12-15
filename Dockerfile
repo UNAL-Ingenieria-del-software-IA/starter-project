@@ -29,10 +29,12 @@ RUN uv sync --frozen --no-dev --no-install-project
 # Después, solo el código de la aplicación.
 COPY src/ ./src/
 
-# Usuario de sistema sin privilegios, con UID fijo (RNF-004).
-RUN groupadd --system --gid 10001 incidentops \
-    && useradd --system --uid 10001 --gid incidentops --no-create-home --shell /usr/sbin/nologin incidentops
-USER incidentops
+# Usuario de sistema sin privilegios, con UID/GID fijos, sin home ni shell (spec 004
+# RNF-004, renombrado a `appuser` por spec 013 FR-016). El código se copia sin `--chown`:
+# pertenece a root y el proceso no puede modificarlo.
+RUN groupadd --system --gid 10001 appuser \
+    && useradd --system --uid 10001 --gid appuser --no-create-home --shell /usr/sbin/nologin appuser
+USER appuser
 
 ENV PATH="/app/.venv/bin:${PATH}"
 

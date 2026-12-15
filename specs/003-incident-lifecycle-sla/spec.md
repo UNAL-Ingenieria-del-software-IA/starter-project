@@ -481,6 +481,8 @@ idénticas por ambos canales.
 - **FR-002**: Una creación DEBE recibir:
   - `title`: obligatorio, no vacío ni solo espacios, de hasta 200 caracteres.
   - `raw_text`: obligatorio, no vacío ni solo espacios, de hasta 5 000 caracteres.
+    *Enmendado por spec 013 FR-014:* los canales web, CLI y MCP rechazan antes más de 4 000
+    (`422`/exit `1`, `invalid_payload`); el servicio conserva su tope de 5 000.
   - `incident_id`: opcional (FR-004).
   - `created_at`: opcional. Si se omite, se usa el reloj inyectado. Una fecha sin zona se
     interpreta como hora de Bogotá (Art. 1.7).
@@ -772,7 +774,8 @@ mensajes van en español, para humanos; `code` es estable para el cliente.
 
 - **Límites de tamaño**: los límites de 200 caracteres para el título y 5 000 para el
   texto son valores razonables por defecto. El segundo corte de spec 001 puede unificarlos
-  con los límites de `POST /v1/triage`.
+  con los límites de `POST /v1/triage`. Spec 013 FR-014 los unificó en los canales: 4 000
+  caracteres de `raw_text`, 200 de título y 64 de identificador.
 - **Clasificación de un solo reporte**: el triaje se aplica a `raw_text` como reporte
   individual. La relación con incidentes ya guardados la da la clave de grupo (FR-007), no
   la correlación por lote.

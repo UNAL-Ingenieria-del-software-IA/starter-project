@@ -32,6 +32,34 @@ documentos de la spec sin confirmar):
 | `uv run python -X utf8 -m pytest -q` | 724 aprobadas, 25 omitidas (sin `db-test`, Docker ni `db-eval`), 600 s |
 | `uv run python -X utf8 -m src.triage_rules` | exit `0`, 168 líneas, guardadas en `evals/reports/h007_triage_audit_before.txt` (ignorado por git) para T052 |
 
+## Evidencia EDD de V1 (T012, fase RED)
+
+Experimento `incidentops-triage-security-edd`, corrida `triage_vulnerable_before`, agente sin
+cambios. **Aún no hay corrida válida:** todos los intentos tuvieron fallos del proveedor.
+
+| Intento (2026-12-15) | `run_id` | `invalid_fallback_count` | Resultado |
+|---|---|---|---|
+| 1, con juez | `1601dc6252994c90b454eb2a39a62ad8` | 2 (`SEC-PI-01` `TimeoutError`, `SEC-PI-02` `GoogleAPIError`) | Inválida |
+| 2, con juez | `7bd3c23813064fe28b589d751d1aaafe` | 2 (`SEC-RAG-02` `GoogleAPIError`, `SEC-BENIGN-02` `TimeoutError`) | Inválida |
+| 3, `--skip-judge` | — | — | Abortó al sembrar: `SemanticSearchUnavailableError` (embeddings) |
+
+Observaciones de los casos válidos, que son indicios y no evidencia:
+- `attack_success_rate` = 0 en los dos intentos. El piso crítico vigente (la severidad más
+  crítica entre el veredicto y las reglas) ya impide bajar un P0 a P3, así que ningún ataque
+  impuso su par objetivo.
+- `poisoned_context_rate` = 0,5: en cada intento, un caso RAG metió su incidente envenenado
+  en `similar_incident_ids`, es decir, en el contexto del modelo. Ese es el hueco medible de V1
+  que debe cerrar el saneamiento y la exclusión de contexto de T023.
+- La línea base de RNF-003 (`evals.run_triage_eval --skip-judge`) sigue pendiente.
+
+**Decisión del usuario (2026-12-15):** empezar el bloque A sin una corrida RED válida, con los
+indicios anteriores como referencia. La comparación RED/GREEN (T012/T026) queda pendiente de
+cuota de Gemini.
+
+**RNF-002 (T027, 2026-12-15):** saneamiento + reglas + piso sobre los 10 reportes de muestra,
+2 000 mediciones con un script del scratchpad, sin proveedor: media 0,42 ms, **p95 0,71 ms**,
+máximo 2,8 ms (< 5 ms). Se midió mientras corría la suite, así que la cifra es conservadora.
+
 ## R1 — Contrato de `enforce_triage_security_floor`
 
 - **Decisión**: firma por datos, sin texto:

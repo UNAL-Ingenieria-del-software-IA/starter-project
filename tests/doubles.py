@@ -321,6 +321,69 @@ class RecordingSemanticSearch:
         return list(self._matches)
 
 
+class FixedSemanticSearch:
+    """Doble de `IncidentSemanticSearchPort` con una lista fija de candidatos (spec 013 E7–E9).
+
+    Devuelve los `SimilarIncidentMatch` dados en su orden, sin umbral ni tope (así se
+    comprueban los del agente), y solo quita el `exclude_incident_id`. No indexa.
+    """
+
+    def __init__(self, matches: Sequence[SimilarIncidentMatch] = ()) -> None:
+        self._matches = list(matches)
+        self.search_calls = 0
+
+    def index_incident(self, incident_id: str, title: str, raw_text: str, component: str, status: str) -> None:
+        raise AssertionError("FixedSemanticSearch no indexa: el agente de triaje solo consulta.")
+
+    def search_similar(
+        self,
+        query_text: str,
+        limit: int = 5,
+        only_open: bool = True,
+        exclude_incident_id: Optional[str] = None,
+        min_similarity: float = 0.45,
+    ) -> List[SimilarIncidentMatch]:
+        self.search_calls += 1
+        return [match for match in self._matches if match.incident_id != exclude_incident_id]
+
+
+class CountingServiceSpy:
+    """Espía de `IncidentService` para los canales web, CLI y MCP (spec 013 E11, E13, E13b, E14).
+
+    Envuelve un servicio real y cuenta las llamadas por método público. Con `raises`, todo
+    método salvo `check_health` cuenta la llamada y lanza esa excepción en lugar de delegar.
+    """
+
+    def __init__(self, service: Any = None, *, raises: Optional[BaseException] = None) -> None:
+        self._service = service
+        self._raises = raises
+        self._lock = threading.Lock()
+        self.calls: Dict[str, int] = {}
+
+    @property
+    def total_calls(self) -> int:
+        """Llamadas a métodos de negocio (todo salvo la sonda `check_health`)."""
+        return sum(count for name, count in self.calls.items() if name != "check_health")
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        target = getattr(self._service, name) if self._service is not None else None
+
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            with self._lock:
+                self.calls[name] = self.calls.get(name, 0) + 1
+            if self._raises is not None and name != "check_health":
+                raise self._raises
+            if target is None:
+                if name == "check_health":
+                    return True
+                raise AttributeError(name)
+            return target(*args, **kwargs)
+
+        return wrapper
+
+
 VerdictFactory = Callable[[str, Optional[datetime], Sequence[SimilarIncidentMatch]], Any]
 
 

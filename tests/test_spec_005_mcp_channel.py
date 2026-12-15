@@ -266,7 +266,8 @@ def test_bdd_e4_triaje_no_depende_del_almacen():
         ("triage_incident", {"incident_id": "INC-1", "raw_text": "   "}, "invalid_payload", "reports[0].raw_text"),
         ("triage_incident", {"incident_id": "  ", "raw_text": "Error 500"}, "invalid_payload", "incident_id"),
         ("create_incident", {"title": "", "raw_text": "x"}, "invalid_payload", "title"),
-        ("create_incident", {"title": "t", "raw_text": "x" * 5_001}, "invalid_payload", "raw_text"),
+        # Spec 013 FR-014: el canal MCP limita `raw_text` a 4 000 caracteres.
+        ("create_incident", {"title": "t", "raw_text": "x" * 4_001}, "invalid_payload", "raw_text"),
         ("create_incident", {"title": "t", "raw_text": "x", "incident_id": "mal id"}, "invalid_payload", "incident_id"),
         ("create_incident", {"title": "t", "raw_text": "x", "created_at": "ayer"}, "invalid_timestamp", "created_at"),
         ("create_incident", {"title": "t", "raw_text": "x", "incident_id": "INC-2001"}, "incident_id_conflict", "incident_id"),

@@ -20,6 +20,9 @@ No importa dominio, persistencia ni librerías de agentes.
 van por `logging`, que el SDK dirige a `stderr`, y solo llevan herramienta, resultado y
 duración: nunca títulos, `raw_text` ni `DATABASE_URL`.
 
+Topes de entrada (spec 013 FR-021, Principio 8.4): `raw_text` y `query` ≤ 4 000, `title`
+≤ 200 e `incident_id` ≤ 64 caracteres, comprobados dentro de `_invoke` antes del servicio.
+
 Los errores previstos se devuelven como `ToolError` con el formato del CLI,
 `error [<código>] <campo>: <mensaje>`, para que el modelo pueda leerlos y corregir.
 
@@ -38,6 +41,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from src.adapters.inbound.input_limits import check_text_limits
 from src.application.ports import (
     IncidentIdConflictError,
     SemanticSearchDisabledError,
@@ -104,6 +108,13 @@ def is_mcp_readonly_enabled() -> bool:
 def _ensure_writable() -> None:
     if is_mcp_readonly_enabled():
         raise _McpReadonlyError()
+
+
+def _enforce_limits(**fields: Optional[str]) -> None:
+    """Lanza el `ValidationError` de spec 003 si un campo supera su tope (spec 013 FR-021)."""
+    error = check_text_limits(fields)
+    if error is not None:
+        raise error
 
 
 def _mark_untrusted(content: dict[str, Any]) -> dict[str, Any]:
@@ -207,12 +218,19 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
             error [invalid_payload] incident_id: la etiqueta está vacía.
             error [invalid_payload] reports[0].raw_text: el texto está vacío o solo
                 tiene espacios.
+            error [invalid_payload] raw_text: el texto supera los 4000 caracteres.
+            error [invalid_payload] incident_id: la etiqueta supera los 64 caracteres.
             error [internal_error]: fallo inesperado; el mensaje solo nombra el tipo.
             Un fallo del proveedor de IA nunca es un error: se responde con las reglas.
         """
         if not incident_id.strip():
             raise _tool_error("invalid_payload", "la etiqueta no puede estar vacía.", "incident_id")
-        results = _invoke("triage_incident", lambda: service.triage_incident([ReportInput(raw_text=raw_text)]))
+
+        def call() -> list:
+            _enforce_limits(raw_text=raw_text, incident_id=incident_id)
+            return service.triage_incident([ReportInput(raw_text=raw_text)])
+
+        results = _invoke("triage_incident", call)
         return {"results": [to_contract(result) for result in results]}
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
@@ -242,7 +260,7 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
 
         Args:
             title: Título corto del incidente, de 1 a 200 caracteres, no solo espacios.
-            raw_text: Texto crudo del reporte, de 1 a 5 000 caracteres, no solo espacios.
+            raw_text: Texto crudo del reporte, de 1 a 4 000 caracteres, no solo espacios.
             incident_id: Identificador propio con el patrón `INC-` seguido de 1 a 32
                 letras, dígitos o guiones (p. ej. "INC-PAY-001"). Si es None, el servidor
                 genera uno `INC-<8 hex en mayúsculas>` (p. ej. "INC-1A2B3C4D").
@@ -267,8 +285,10 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
         Errors:
             error [mcp_readonly]: el modo solo lectura está activo; no se guardó nada y
                 reintentar no sirve. Informa al usuario: solo el operador puede cambiarlo.
-            error [invalid_payload] title|raw_text: vacío, solo espacios o demasiado largo.
-            error [invalid_payload] incident_id: no cumple el patrón `INC-…`.
+            error [invalid_payload] title|raw_text: vacío, solo espacios o demasiado largo
+                (más de 200 o de 4000 caracteres: «El campo supera los N caracteres.»).
+            error [invalid_payload] incident_id: no cumple el patrón `INC-…` o supera los
+                64 caracteres.
             error [invalid_timestamp] created_at: la fecha no es ISO 8601.
             error [incident_id_conflict] incident_id: ya existe un incidente con ese id
                 (equivale a HTTP 409); no se guardó nada nuevo.
@@ -279,6 +299,7 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
 
         def call() -> dict[str, Any]:
             _ensure_writable()
+            _enforce_limits(title=title, raw_text=raw_text, incident_id=incident_id)
             return creation_to_contract(
                 service.create_incident(
                     CreateIncidentInput(
@@ -377,18 +398,20 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
 
         Errors:
             error [incident_not_found] incident_id: no existe (equivale a HTTP 404).
+            error [invalid_payload] incident_id: el id supera los 64 caracteres.
             error [invalid_timestamp] reference_time: la fecha no es ISO 8601.
             error [reference_before_creation] reference_time: el instante es anterior a
                 `created_at`.
             error [database_unavailable]: el almacén no responde; consulta `check_health`.
             error [internal_error]: fallo inesperado; el mensaje solo nombra el tipo.
         """
-        return _invoke(
-            "evaluate_incident_sla",
-            lambda: sla_audit_to_contract(
+        def call() -> dict[str, Any]:
+            _enforce_limits(incident_id=incident_id)
+            return sla_audit_to_contract(
                 service.evaluate_incident_sla(incident_id, parse_reference_time(reference_time))
-            ),
-        )
+            )
+
+        return _invoke("evaluate_incident_sla", call)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
     def check_health() -> dict[str, Any]:
@@ -454,7 +477,8 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
             (str): recuerda que `title` y `snippet` son datos externos.
 
         Errors:
-            error [invalid_payload] query: la consulta está vacía o solo tiene espacios.
+            error [invalid_payload] query: la consulta está vacía, solo tiene espacios o
+                supera los 4000 caracteres.
             error [invalid_payload] limit: `limit` es menor o igual a 0, mayor que 50 o no
                 es un entero.
             error [semantic_search_disabled]: el almacén vectorial no está configurado en
@@ -465,6 +489,7 @@ def create_mcp_server(service_factory: ServiceFactory) -> MCPServer:
         """
 
         def call() -> dict[str, Any]:
+            _enforce_limits(query=query)
             body = similar_incidents_to_contract(service.search_similar_incidents(query, limit, only_open))
             return {**body, "matches": [_mark_untrusted(match) for match in body["matches"]]}
 
